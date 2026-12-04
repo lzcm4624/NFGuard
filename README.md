@@ -59,8 +59,6 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --update'
 su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 ```
 
-把输出发我。
-
 ### 更新机制
 
 - 默认每 **12 小时** 自动检查一次；失败 30 分钟后重试

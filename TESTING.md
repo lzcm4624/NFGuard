@@ -53,7 +53,7 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --diagnose'
 
 - `nfqueue0/1` 为 `false`：内核没有 `NFQUEUE`，或 SELinux 拦了 netlink；这个方案需要换实现。
 - `iptables_ok` 为 `false`：看 `iptables_error`，常见是内核缺 `xt_NFQUEUE` / `xt_string`。
-- 直接报 `Permission denied` / `exec format error`：静态二进制或 SELinux 问题，把完整输出发我。
+- 直接报 `Permission denied` / `exec format error`：静态二进制或 SELinux 问题，请记录完整输出。
 
 也可以打开 KernelSU 的模块 WebUI，点「诊断」查看同样的 JSON。
 
@@ -99,13 +99,13 @@ KernelSU → 模块 → NFGuard → 打开 WebUI。
 
 可以：启动 / 停止 / 重载规则 / 切换规则强度 / 切换全局或按应用 / 开关 QUIC / 查看日志 / 诊断。
 
-当前版本 WebUI 还没有应用名单和规则编辑器，下一版补。
+当前版本 WebUI 已支持应用名单、规则编辑、日志和诊断。
 
 ---
 
 ## 六、如果出问题
 
-把下面三样发我：
+需要进一步排查时，记录下面三样：
 
 1. `--diagnose` 的完整输出；
 2. `--status` 的输出；
