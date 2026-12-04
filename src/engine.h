@@ -74,6 +74,7 @@ class Engine {
     std::atomic<bool> update_busy_ {false};
 
     int raw_fd_ = -1;
+    int raw6_fd_ = -1;
 };
 
 }  // namespace ng

@@ -297,6 +297,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
         <button id="btnSync">同步规则</button>
       </div>
       <div class="note" style="margin-top:10px" id="updateLine">云端规则：未同步</div>
+      <div class="note" id="watchdogLine" style="margin-top:4px">看门狗：待机</div>
     </div>
 
     <div class="card">
@@ -375,6 +376,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
         <button class="active" data-log="engine">运行日志</button>
         <button data-log="blocked">拦截记录</button>
         <button data-log="update">同步日志</button>
+        <button data-log="watchdog">看门狗</button>
       </div>
       <pre id="logBox">加载中…</pre>
       <div class="row" style="margin-top:9px">
@@ -607,6 +609,12 @@ function renderHome() {
   else if (st.update_status === "error") line += " · <span class='err'>失败</span>";
   else if (st.update_status === "partial") line += " · <span class='warn'>部分源失败</span>";
   $("#updateLine").innerHTML = line;
+  const wd = $("#watchdogLine");
+  if (wd) {
+    if (!running) { wd.textContent = "看门狗：待机"; wd.className = "note"; }
+    else if (st.watchdog) { wd.textContent = "看门狗：守护中"; wd.className = "note good"; }
+    else { wd.textContent = "看门狗：未运行"; wd.className = "note warn"; }
+  }
   $("#aboutLine").textContent = "NFGuard " + (st.version || "") + " · KernelSU / APatch 模块";
 }
 
@@ -852,7 +860,8 @@ async function loadLog() {
   const paths = {
     engine: HOME + "/log/nfguard.log",
     blocked: HOME + "/log/blocked.log",
-    update: HOME + "/log/update.log"
+    update: HOME + "/log/update.log",
+    watchdog: HOME + "/log/watchdog.log"
   };
   const path = paths[S.logKind] || paths.engine;
   const r = await exec(`tail -n 200 '${path}' 2>/dev/null`);
@@ -861,7 +870,7 @@ async function loadLog() {
 }
 $("#btnReloadLog").onclick = loadLog;
 $("#btnClearLog").onclick = async () => {
-  const paths = { engine: HOME + "/log/nfguard.log", blocked: HOME + "/log/blocked.log", update: HOME + "/log/update.log" };
+  const paths = { engine: HOME + "/log/nfguard.log", blocked: HOME + "/log/blocked.log", update: HOME + "/log/update.log", watchdog: HOME + "/log/watchdog.log" };
   await exec(`: > '${paths[S.logKind]}' 2>/dev/null`);
   $("#logBox").textContent = "暂无日志";
   toast("已清空");

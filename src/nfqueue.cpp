@@ -325,6 +325,15 @@ bool NfQueue::recv_batch(std::vector<NfPacket>& out, int timeout_ms) {
             std::memcpy(&v, g, sizeof(v));
             p.gid = ntohl(v);
         }
+#ifdef NFQA_IFINDEX
+        size_t ilen = 0;
+        const void* idx = find_attr(attrs, attrs_len, NFQA_IFINDEX, ilen);
+        if (idx && ilen >= sizeof(uint32_t)) {
+            uint32_t v = 0;
+            std::memcpy(&v, idx, sizeof(v));
+            p.ifindex = ntohl(v);
+        }
+#endif
         out.push_back(std::move(p));
     }
     return true;

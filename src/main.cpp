@@ -28,12 +28,14 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.1.0";
+constexpr const char* kVersion = "1.2.0";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
 std::string pid_path() { return ng::path_join(ng::g_home, "run/nfguard.pid"); }
 std::string counts_path() { return ng::path_join(ng::g_home, "cache/counts.json"); }
+std::string watchdog_pid_path() { return ng::path_join(ng::g_home, "run/watchdog.pid"); }
+std::string watchdog_log_path() { return ng::path_join(ng::g_home, "log/watchdog.log"); }
 
 ng::RulePaths all_rule_paths() {
     return ng::RulePaths {
@@ -73,8 +75,24 @@ int read_pid() {
     return atoi(ng::trim(s).c_str());
 }
 
+int read_watchdog_pid() {
+    std::string s = ng::read_file(watchdog_pid_path(), 64);
+    if (s.empty()) return 0;
+    return atoi(ng::trim(s).c_str());
+}
+
 bool pid_alive(int pid) {
     if (pid <= 0 || ::kill(pid, 0) != 0) return false;
+    // 看门狗拉起的引擎退出后会短暂成为僵尸；不把僵尸当成“仍在运行”。
+    {
+        std::string stat = ng::read_file("/proc/" + std::to_string(pid) + "/stat", 1024);
+        if (!stat.empty()) {
+            auto rp = stat.rfind(')');
+            if (rp != std::string::npos && rp + 2 < stat.size() && stat[rp + 2] == 'Z') {
+                return false;
+            }
+        }
+    }
     std::string cmd = ng::read_file("/proc/" + std::to_string(pid) + "/cmdline", 4096);
     if (!cmd.empty() && cmd.find("nfguard") == std::string::npos) return false;
     return true;
@@ -103,6 +121,12 @@ json status_json() {
     if (!j.contains("blocked")) j["blocked"] = 0;
     j["running"] = alive;
     j["pid"] = alive ? pid : 0;
+    {
+        int wpid = read_watchdog_pid();
+        bool wd = pid_alive(wpid);
+        j["watchdog"] = wd;
+        j["watchdog_pid"] = wd ? wpid : 0;
+    }
     if (!alive) {
         j["iptables_active"] = false;
         if (j.value("runtime", std::string()) != "error") j["runtime"] = "stopped";
@@ -142,7 +166,10 @@ std::string exe_path() {
     return buf;
 }
 
+int start_engine(bool quiet, bool detach = true);
 int do_start(bool quiet);
+int start_watchdog(bool quiet);
+int stop_watchdog();
 
 std::string update_pid_path() { return ng::path_join(ng::g_home, "run/update.pid"); }
 std::string update_busy_path() { return ng::path_join(ng::g_home, "run/update.busy"); }
@@ -250,8 +277,40 @@ int do_update_status() {
     return 0;
 }
 
+void watchdog_log(const std::string& msg) {
+    std::string dir = ng::path_join(ng::g_home, "log");
+    ng::mkdir_p(dir, 0755);
+    std::string path = watchdog_log_path();
+    struct stat st {};
+    if (::stat(path.c_str(), &st) == 0 && st.st_size > 1024 * 1024) {
+        ::rename(path.c_str(), (path + ".1").c_str());
+    }
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    std::string line = ng::now_iso() + " " + msg + "\n";
+    (void)::write(fd, line.data(), line.size());
+    ::close(fd);
+}
+
+int stop_watchdog() {
+    int wpid = read_watchdog_pid();
+    if (wpid > 0 && pid_alive(wpid)) {
+        // 看门狗是 session leader，引擎如果是它拉起的会在同一进程组；
+        // 先杀整个组，避免 stop 瞬间引擎还没写入 pid 时漏杀。
+        (void)::kill(-wpid, SIGTERM);
+        (void)::kill(wpid, SIGTERM);
+        for (int i = 0; i < 30 && pid_alive(wpid); ++i) ::usleep(100 * 1000);
+        (void)::kill(-wpid, SIGKILL);
+        (void)::kill(wpid, SIGKILL);
+        ::usleep(100 * 1000);
+    }
+    ::unlink(watchdog_pid_path().c_str());
+    return 0;
+}
+
 int do_stop(bool quiet) {
     ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755);
+    stop_watchdog();
     int pid = read_pid();
     if (pid_alive(pid)) {
         ::kill(pid, SIGTERM);
@@ -277,12 +336,9 @@ int do_stop(bool quiet) {
     return 0;
 }
 
-int do_start(bool quiet) {
+int start_engine(bool quiet, bool detach) {
     int pid = read_pid();
-    if (pid_alive(pid)) {
-        if (!quiet) print_json(status_json());
-        return 0;
-    }
+    if (pid_alive(pid)) return 0;
     if (!ensure_layout()) {
         if (!quiet) print_json({{"status", "error"}, {"error", "无法创建数据目录"}});
         return 2;
@@ -302,7 +358,7 @@ int do_start(bool quiet) {
     }
     if (child == 0) {
         ::close(pfd[0]);
-        setsid();
+        if (detach) setsid();
         int logfd = ::open(ng::log_path().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (logfd >= 0) {
             dup2(logfd, STDOUT_FILENO);
@@ -327,14 +383,7 @@ int do_start(bool quiet) {
     if (pr > 0) n = ::read(pfd[0], &c, 1);
     ::close(pfd[0]);
 
-    if (n == 1 && c == 'R') {
-        if (!quiet) {
-            json st = status_json();
-            st["status"] = "started";
-            print_json(st);
-        }
-        return 0;
-    }
+    if (n == 1 && c == 'R') return 0;
     int status = 0;
     waitpid(child, &status, WNOHANG);
     if (!quiet) {
@@ -343,6 +392,92 @@ int do_start(bool quiet) {
         print_json(e);
     }
     return 3;
+}
+
+volatile sig_atomic_t g_watchdog_stop = 0;
+void watchdog_signal(int) { g_watchdog_stop = 1; }
+
+int watchdog_loop() {
+    watchdog_log("[watchdog] 启动");
+    int backoff = 5;
+    while (!g_watchdog_stop) {
+        // 引擎是看门狗的子进程，崩溃后会留下僵尸；先回收，否则 pid_alive 会误判。
+        int st = 0;
+        while (::waitpid(-1, &st, WNOHANG) > 0) {}
+        int pid = read_pid();
+        if (pid_alive(pid)) {
+            backoff = 5;
+            for (int i = 0; i < 10 && !g_watchdog_stop; ++i) ::sleep(1);
+            continue;
+        }
+        if (g_watchdog_stop) break;
+        watchdog_log("[watchdog] 引擎未运行，尝试重启");
+        int rc = start_engine(true, false);
+        if (rc == 0) {
+            watchdog_log("[watchdog] 引擎已重启");
+            backoff = 5;
+        } else {
+            watchdog_log("[watchdog] 重启失败 rc=" + std::to_string(rc) + "，" +
+                         std::to_string(backoff) + " 秒后重试");
+            for (int i = 0; i < backoff && !g_watchdog_stop; ++i) ::sleep(1);
+            backoff = std::min(backoff * 2, 300);
+        }
+    }
+    watchdog_log("[watchdog] 停止");
+    return 0;
+}
+
+int start_watchdog(bool quiet) {
+    (void)quiet;
+    int wpid = read_watchdog_pid();
+    if (pid_alive(wpid)) return 0;
+    std::string run = ng::path_join(ng::g_home, "run");
+    if (!ng::mkdir_p(run, 0755)) return 1;
+    ::unlink(watchdog_pid_path().c_str());
+
+    pid_t child = fork();
+    if (child < 0) {
+        watchdog_log("[watchdog] fork 失败");
+        return 1;
+    }
+    if (child == 0) {
+        setsid();
+        int logfd = ::open(watchdog_log_path().c_str(),
+                           O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (logfd < 0) logfd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > STDERR_FILENO) ::close(logfd);
+        }
+        int nullfd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nullfd >= 0) {
+            dup2(nullfd, STDIN_FILENO);
+            if (nullfd > STDIN_FILENO) ::close(nullfd);
+        }
+        ::signal(SIGTERM, watchdog_signal);
+        ::signal(SIGINT, watchdog_signal);
+        ::signal(SIGHUP, SIG_IGN);
+        ng::write_file(watchdog_pid_path(), std::to_string(getpid()) + "\n", 0644);
+        int rc = watchdog_loop();
+        ::unlink(watchdog_pid_path().c_str());
+        _exit(rc);
+    }
+    ng::write_file(watchdog_pid_path(), std::to_string(child) + "\n", 0644);
+    return 0;
+}
+
+int do_start(bool quiet) {
+    int rc = start_engine(quiet);
+    if (rc != 0) return rc;
+    int wrc = start_watchdog(quiet);
+    if (!quiet) {
+        json st = status_json();
+        st["status"] = "started";
+        if (wrc != 0) st["watchdog_error"] = "看门狗启动失败";
+        print_json(st);
+    }
+    return 0;
 }
 
 std::string list_revision(const std::vector<std::string>& pkgs) {
@@ -703,6 +838,11 @@ int main(int argc, char** argv) {
         d["ip6tables_ok"] = (r6.code == 0);
         bool running = pid_alive(read_pid());
         d["running"] = running;
+        {
+            int wpid = read_watchdog_pid();
+            d["watchdog"] = pid_alive(wpid);
+            d["watchdog_pid"] = pid_alive(wpid) ? wpid : 0;
+        }
         if (running) {
             d["note"] = "引擎运行中，停止后再诊断 NFQUEUE 队列";
             d["nfqueue0"] = nullptr;

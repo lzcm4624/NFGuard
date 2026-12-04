@@ -11,6 +11,7 @@ struct NfPacket {
     uint32_t id = 0;
     uint32_t uid = 0;
     uint32_t gid = 0;
+    uint32_t ifindex = 0;
     bool has_uid = false;
     std::vector<uint8_t> payload;
 };

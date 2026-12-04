@@ -1,4 +1,4 @@
-# NFGuard v1.1.0 真机验证说明
+# NFGuard v1.2.0 真机验证说明
 
 这是正式版的真机验证说明，重点确认：
 
@@ -26,7 +26,7 @@ su -c 'mkdir -p /data/adb/nfguard && touch /data/adb/nfguard/disable'
 
 ## 二、安装
 
-KernelSU → 模块 → 从本地安装 → 选择 `NFGuard-v1.1.0.zip` → 安装完成。
+KernelSU → 模块 → 从本地安装 → 选择 `NFGuard-v1.2.0.zip` → 安装完成。
 
 如果已经创建了 `disable`，重启不会自动启动；也可以先不重启，直接做下面的诊断。
 
@@ -69,8 +69,21 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --status'
 `status` 里应为：
 
 ```json
-{"running":true,"iptables_active":true,"runtime":"running", ...}
+{"running":true,"iptables_active":true,"runtime":"running","watchdog":true, ...}
 ```
+
+看门狗验证：
+
+```sh
+su -c 'cat /data/adb/nfguard/run/watchdog.pid'
+su -c 'cat /data/adb/nfguard/run/nfguard.pid'
+su -c 'kill -9 $(cat /data/adb/nfguard/run/nfguard.pid)'
+sleep 15
+su -c '/data/adb/modules/nfguard/bin/nfguard --status'
+su -c 'tail -n 20 /data/adb/nfguard/log/watchdog.log'
+```
+
+期望：`running` 重新变为 `true`，`watchdog.log` 出现“引擎未运行”和“引擎已重启”。之后 `--stop` 应同时停掉看门狗，`watchdog` 变为 `false`。
 
 然后测试拦截（默认规则里有 `doubleclick.net`）：
 
@@ -91,6 +104,22 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --stop'
 
 停止后 `nslookup doubleclick.net` 应恢复正常。
 
+### IPv6 DNS 验证
+
+先确认当前网络是否使用 IPv6 DNS：
+
+```sh
+su -c 'getprop | grep -i "dns"'
+```
+
+如果 DNS 是 `2400:` / `2408:` / `2409:` 等 IPv6 地址，直接用该地址查询：
+
+```sh
+nslookup -type=AAAA doubleclick.net 2400:xxxx::1
+```
+
+期望同样返回 NXDOMAIN 或解析失败。IPv6 DNS 拦截依赖内核允许 raw IPv6 / freebind，若日志提示 IPv6 DNS 伪造不可用，多半是 SELinux 限制。
+
 ---
 
 ## 五、WebUI
@@ -99,7 +128,7 @@ KernelSU → 模块 → NFGuard → 打开 WebUI。
 
 可以：启动 / 停止 / 重载规则 / 切换规则强度 / 切换全局或按应用 / 开关 QUIC / 查看日志 / 诊断。
 
-当前版本 WebUI 已支持应用名单、规则编辑、日志和诊断。
+当前版本 WebUI 已支持应用名单、规则编辑、日志、看门狗日志和诊断。
 
 ---
 
@@ -133,4 +162,4 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --stop'
 su -c 'rm -f /data/adb/nfguard/disable'
 ```
 
-然后继续做：云端 GZ 规则同步、按应用名单 UI、规则编辑器、统计和更完整的 WebUI。
+然后继续测试：云端规则同步、按应用名单、IPv6 DNS 拦截、看门狗重启和 WebUI 主题。

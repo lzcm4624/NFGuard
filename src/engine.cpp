@@ -27,7 +27,44 @@ std::atomic<bool> g_reload {false};
 
 namespace {
 
-constexpr const char* kVersion = "1.1.0";
+constexpr const char* kVersion = "1.2.0";
+
+#ifndef IPV6_FREEBIND
+#define IPV6_FREEBIND 78
+#endif
+#ifndef IPV6_HDRINCL
+#define IPV6_HDRINCL 36
+#endif
+
+bool is_link_local6(const uint8_t* a) {
+    return a[0] == 0xfe && (a[1] & 0xC0) == 0x80;
+}
+
+void put_be16(uint8_t* p, uint16_t v);
+
+bool build_nxdomain(const uint8_t* query, size_t qlen, std::vector<uint8_t>& dns) {
+    if (!query || qlen < 12) return false;
+    size_t p = 12;
+    while (p < qlen && query[p] != 0) {
+        uint8_t l = query[p];
+        if ((l & 0xC0) != 0 || p + 1 + l > qlen) return false;
+        p += 1 + l;
+    }
+    if (p >= qlen) return false;
+    p += 1;              // root label
+    if (p + 4 > qlen) return false;
+    p += 4;              // qtype + qclass
+    size_t dns_len = p;
+
+    dns.assign(query, query + dns_len);
+    uint16_t qflags = static_cast<uint16_t>((query[2] << 8) | query[3]);
+    uint16_t rflags = 0x8000 | (qflags & 0x0100) | 0x0080 | 0x0003;  // QR + RD + RA + NXDOMAIN
+    put_be16(dns.data() + 2, rflags);
+    put_be16(dns.data() + 6, 0);
+    put_be16(dns.data() + 8, 0);
+    put_be16(dns.data() + 10, 0);
+    return true;
+}
 
 void signal_handler(int sig) {
     if (sig == SIGHUP) {
@@ -76,19 +113,35 @@ Engine::Engine(Config cfg, std::string home, int ready_fd)
 Engine::~Engine() { teardown(); }
 
 bool Engine::open_spoofer() {
+    bool any = false;
     raw_fd_ = ::socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_RAW);
-    if (raw_fd_ < 0) {
-        log_warn(std::string("无法创建 DNS 伪造 socket: ") + strerror(errno));
-        return false;
+    if (raw_fd_ >= 0) {
+        int one = 1;
+        if (::setsockopt(raw_fd_, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) == 0) {
+            any = true;
+        } else {
+            log_warn(std::string("IPv4 IP_HDRINCL 设置失败: ") + strerror(errno));
+            ::close(raw_fd_);
+            raw_fd_ = -1;
+        }
+    } else {
+        log_warn(std::string("无法创建 IPv4 DNS 伪造 socket: ") + strerror(errno));
     }
-    int one = 1;
-    if (::setsockopt(raw_fd_, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) != 0) {
-        log_warn(std::string("IP_HDRINCL 设置失败: ") + strerror(errno));
-        ::close(raw_fd_);
-        raw_fd_ = -1;
-        return false;
+
+    raw6_fd_ = ::socket(AF_INET6, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_RAW);
+    if (raw6_fd_ >= 0) {
+        int one = 1;
+        if (::setsockopt(raw6_fd_, IPPROTO_IPV6, IPV6_HDRINCL, &one, sizeof(one)) == 0) {
+            any = true;
+        } else {
+            log_warn(std::string("IPv6 IPV6_HDRINCL 设置失败: ") + strerror(errno));
+            ::close(raw6_fd_);
+            raw6_fd_ = -1;
+        }
+    } else {
+        log_warn(std::string("无法创建 IPv6 DNS 伪造 socket: ") + strerror(errno));
     }
-    return true;
+    return any;
 }
 
 void Engine::close_spoofer() {
@@ -96,69 +149,131 @@ void Engine::close_spoofer() {
         ::close(raw_fd_);
         raw_fd_ = -1;
     }
+    if (raw6_fd_ >= 0) {
+        ::close(raw6_fd_);
+        raw6_fd_ = -1;
+    }
 }
 
 bool Engine::send_dns_nxdomain(const PacketInfo& pi, const uint8_t* query, size_t qlen) {
-    if (raw_fd_ < 0 || pi.family != 4 || qlen < 12) return false;
-    size_t p = 12;
-    while (p < qlen && query[p] != 0) {
-        uint8_t l = query[p];
-        if ((l & 0xC0) != 0 || p + 1 + l > qlen) return false;
-        p += 1 + l;
+    std::vector<uint8_t> dns;
+    if (!build_nxdomain(query, qlen, dns)) return false;
+
+    if (pi.family == 4) {
+        if (raw_fd_ < 0) return false;
+        uint16_t udp_len = static_cast<uint16_t>(8 + dns.size());
+        uint16_t total_len = static_cast<uint16_t>(20 + udp_len);
+
+        std::vector<uint8_t> pkt(total_len, 0);
+        uint8_t* ip = pkt.data();
+        ip[0] = 0x45;
+        ip[1] = 0;
+        put_be16(ip + 2, total_len);
+        put_be16(ip + 4, static_cast<uint16_t>(now_ms() & 0xFFFF));
+        put_be16(ip + 6, 0);
+        ip[8] = 64;
+        ip[9] = 17;
+        std::memcpy(ip + 12, pi.dst_addr, 4);
+        std::memcpy(ip + 16, pi.src_addr, 4);
+        put_be16(ip + 10, csum_fold(csum_add(ip, 20, 0)));
+
+        uint8_t* udp = pkt.data() + 20;
+        put_be16(udp, 53);
+        put_be16(udp + 2, pi.src_port);
+        put_be16(udp + 4, udp_len);
+        put_be16(udp + 6, 0);
+        std::memcpy(udp + 8, dns.data(), dns.size());
+
+        uint32_t sum = 0;
+        sum = csum_add(ip + 12, 8, sum);
+        sum += 17;
+        sum += udp_len;
+        sum = csum_add(udp, udp_len, sum);
+        uint16_t uc = csum_fold(sum);
+        if (uc == 0) uc = 0xFFFF;
+        put_be16(udp + 6, uc);
+
+        struct sockaddr_in dst {};
+        dst.sin_family = AF_INET;
+        dst.sin_port = 0;
+        std::memcpy(&dst.sin_addr, pi.src_addr, 4);
+        ssize_t n = ::sendto(raw_fd_, pkt.data(), pkt.size(), 0,
+                             reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
+        return n == static_cast<ssize_t>(pkt.size());
     }
-    if (p >= qlen) return false;
-    p += 1;              // root label
-    if (p + 4 > qlen) return false;
-    p += 4;              // qtype + qclass
-    size_t dns_len = p;
 
-    std::vector<uint8_t> dns(query, query + dns_len);
-    uint16_t qflags = static_cast<uint16_t>((query[2] << 8) | query[3]);
-    uint16_t rflags = 0x8000 | (qflags & 0x0100) | 0x0080 | 0x0003;  // QR + RD + RA + NXDOMAIN
-    put_be16(dns.data() + 2, rflags);
-    put_be16(dns.data() + 6, 0);
-    put_be16(dns.data() + 8, 0);
-    put_be16(dns.data() + 10, 0);
+    if (pi.family == 6) {
+        struct sockaddr_in6 dst {};
+        dst.sin6_family = AF_INET6;
+        dst.sin6_port = htons(pi.src_port);
+        std::memcpy(&dst.sin6_addr, pi.src_addr, 16);
+        dst.sin6_scope_id = is_link_local6(pi.src_addr) ? pi.ifindex : 0;
 
-    uint16_t udp_len = static_cast<uint16_t>(8 + dns.size());
-    uint16_t total_len = static_cast<uint16_t>(20 + udp_len);
+        // 首选 freebind UDP：让内核生成 IPv6 头和 UDP 校验和。
+        int fd = ::socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0) {
+            int one = 1;
+            (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+            (void)::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
+            if (::setsockopt(fd, IPPROTO_IPV6, IPV6_FREEBIND, &one, sizeof(one)) == 0) {
+                struct sockaddr_in6 src {};
+                src.sin6_family = AF_INET6;
+                src.sin6_port = htons(53);
+                std::memcpy(&src.sin6_addr, pi.dst_addr, 16);
+                src.sin6_scope_id = is_link_local6(pi.dst_addr) ? pi.ifindex : 0;
+                if (::bind(fd, reinterpret_cast<struct sockaddr*>(&src), sizeof(src)) == 0) {
+                    ssize_t n = ::sendto(fd, dns.data(), dns.size(), 0,
+                                         reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
+                    ::close(fd);
+                    if (n == static_cast<ssize_t>(dns.size())) return true;
+                } else {
+                    ::close(fd);
+                }
+            } else {
+                ::close(fd);
+            }
+        }
 
-    std::vector<uint8_t> pkt(total_len, 0);
-    uint8_t* ip = pkt.data();
-    ip[0] = 0x45;
-    ip[1] = 0;
-    put_be16(ip + 2, total_len);
-    put_be16(ip + 4, static_cast<uint16_t>(now_ms() & 0xFFFF));
-    put_be16(ip + 6, 0);
-    ip[8] = 64;
-    ip[9] = 17;
-    std::memcpy(ip + 12, pi.dst_addr, 4);
-    std::memcpy(ip + 16, pi.src_addr, 4);
-    put_be16(ip + 10, csum_fold(csum_add(ip, 20, 0)));
+        // freebind 不可用时回退到 raw IPv6，手动构造 IP 头 + UDP 校验和。
+        if (raw6_fd_ >= 0) {
+            uint16_t udp_len = static_cast<uint16_t>(8 + dns.size());
+            std::vector<uint8_t> pkt(40 + udp_len, 0);
+            pkt[0] = 0x60;
+            put_be16(pkt.data() + 4, udp_len);
+            pkt[6] = 17;
+            pkt[7] = 64;
+            std::memcpy(pkt.data() + 8, pi.dst_addr, 16);
+            std::memcpy(pkt.data() + 24, pi.src_addr, 16);
+            uint8_t* udp = pkt.data() + 40;
+            put_be16(udp, 53);
+            put_be16(udp + 2, pi.src_port);
+            put_be16(udp + 4, udp_len);
+            std::memcpy(udp + 8, dns.data(), dns.size());
 
-    uint8_t* udp = pkt.data() + 20;
-    put_be16(udp, 53);
-    put_be16(udp + 2, pi.src_port);
-    put_be16(udp + 4, udp_len);
-    put_be16(udp + 6, 0);
-    std::memcpy(udp + 8, dns.data(), dns.size());
+            uint8_t pseudo[40] {};
+            std::memcpy(pseudo, pi.dst_addr, 16);
+            std::memcpy(pseudo + 16, pi.src_addr, 16);
+            pseudo[32] = static_cast<uint8_t>(udp_len >> 24);
+            pseudo[33] = static_cast<uint8_t>(udp_len >> 16);
+            pseudo[34] = static_cast<uint8_t>(udp_len >> 8);
+            pseudo[35] = static_cast<uint8_t>(udp_len);
+            pseudo[39] = 17;
+            uint32_t sum = csum_add(pseudo, 40, 0);
+            sum = csum_add(udp, udp_len, sum);
+            uint16_t uc = csum_fold(sum);
+            if (uc == 0) uc = 0xFFFF;
+            put_be16(udp + 6, uc);
 
-    uint32_t sum = 0;
-    sum = csum_add(ip + 12, 8, sum);
-    sum += 17;
-    sum += udp_len;
-    sum = csum_add(udp, udp_len, sum);
-    uint16_t uc = csum_fold(sum);
-    if (uc == 0) uc = 0xFFFF;
-    put_be16(udp + 6, uc);
+            struct sockaddr_in6 rawdst = dst;
+            rawdst.sin6_port = 0;  // raw socket 只使用地址和 scope
+            ssize_t n = ::sendto(raw6_fd_, pkt.data(), pkt.size(), 0,
+                                 reinterpret_cast<struct sockaddr*>(&rawdst), sizeof(rawdst));
+            if (n == static_cast<ssize_t>(pkt.size())) return true;
+        }
+        return false;
+    }
 
-    struct sockaddr_in dst {};
-    dst.sin_family = AF_INET;
-    dst.sin_port = 0;
-    std::memcpy(&dst.sin_addr, pi.src_addr, 4);
-    ssize_t n = ::sendto(raw_fd_, pkt.data(), pkt.size(), 0,
-                         reinterpret_cast<struct sockaddr*>(&dst), sizeof(dst));
-    return n == static_cast<ssize_t>(pkt.size());
+    return false;
 }
 
 void Engine::handle_dns(NfQueue& q, const NfPacket& p) {
@@ -167,6 +282,7 @@ void Engine::handle_dns(NfQueue& q, const NfPacket& p) {
         q.verdict(p.id, NF_ACCEPT);
         return;
     }
+    pi.ifindex = p.ifindex;
     if (pi.dst_port != 53) {  // DoT / 其它：当前只放行
         q.verdict(p.id, NF_ACCEPT);
         return;
@@ -189,7 +305,7 @@ void Engine::handle_dns(NfQueue& q, const NfPacket& p) {
     }
     ++dns_hits_;
     // 只有成功伪造响应后才丢包；否则放行，避免 DNS 断网（TLS 层仍会拦截）
-    if (pi.family == 4 && raw_fd_ >= 0 && send_dns_nxdomain(pi, pi.payload, pi.payload_len)) {
+    if (send_dns_nxdomain(pi, pi.payload, pi.payload_len)) {
         ++blocked_;
         log_block(qname, "dns", qtype);
         if (cfg_.dev && allow_log()) log_info("DNS 拦截 " + qname + " type=" + std::to_string(qtype));
@@ -515,7 +631,7 @@ int Engine::run() {
     }
 
     if (cfg_.block_dns && !open_spoofer()) {
-        log_warn("DNS 伪造不可用，命中规则时将直接丢包");
+        log_warn("IPv4 DNS 伪造不可用；IPv4 DNS 命中将放行，IPv6 仍会尝试");
     }
 
     if (!setup_queues()) {
@@ -585,7 +701,7 @@ void Engine::teardown() {
     g_stop.store(true);
     if (tu_.joinable()) tu_.join();
     bool was_running = running_.exchange(false);
-    if (!was_running && !q0_.valid() && !q1_.valid() && !q2_.valid() && raw_fd_ < 0) {
+    if (!was_running && !q0_.valid() && !q1_.valid() && !q2_.valid() && raw_fd_ < 0 && raw6_fd_ < 0) {
         return;
     }
     if (t0_.joinable()) t0_.join();

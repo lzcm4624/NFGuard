@@ -19,6 +19,8 @@
 - **HTTPS SNI / HTTP Host 拦截**：不装 CA、不解密流量，只读取 TLS ClientHello 里的 SNI
 - **Hosts + AdGuard 规则**：`0.0.0.0 domain`、`||domain^`、`@@||domain^`、`@@domain`
 - **云端规则实时更新**：HTTPS 下载、gzip 解压、ETag/Last-Modified 增量、原子替换、热重载，不重启引擎
+- **IPv6 DNS 拦截**：IPv6 DNS 命中规则同样伪造 NXDOMAIN，优先 freebind，失败回退 raw IPv6
+- **看门狗**：引擎异常退出后自动重启，指数退避；`--stop` 会先停看门狗
 - **按应用分流**：用 NFQUEUE 的 UID 属性识别来源应用，不需要为每个应用写 iptables 规则
 - **QUIC 阻止**：默认丢弃 UDP 443，让应用回落到 TCP/TLS，从而能被 SNI 规则覆盖
 - **自定义黑 / 白名单**：白名单优先级最高
@@ -72,7 +74,7 @@ su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 
 ## 安装
 
-1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.1.0.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
+1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.0.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
 2. 重启手机；
 3. KernelSU / APatch 用户打开模块 WebUI；Magisk 用户可用终端。
 
@@ -174,10 +176,13 @@ safe.example.com
 ├── log/
 │   ├── nfguard.log
 │   ├── blocked.log
-│   └── update.log
+│   ├── update.log
+│   └── watchdog.log
 └── run/
     ├── state.json
     ├── nfguard.pid
+    ├── watchdog.pid
+    ├── nfguard.lock
     └── xtables.lock
 ```
 

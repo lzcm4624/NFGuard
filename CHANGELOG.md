@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.0
+
+- 新增看门狗：引擎异常退出后自动重启，失败按 5/10/20…300 秒退避
+- 看门狗与引擎同进程组，`--stop` 会先停看门狗，避免停止瞬间引擎被重新拉起
+- 新增 IPv6 DNS 拦截：IPv6 DNS 命中规则时伪造 NXDOMAIN；优先 freebind UDP，失败回退 raw IPv6
+- WebUI 首页显示看门狗状态，日志页新增「看门狗」日志
+- `--diagnose` 输出 `watchdog` / `watchdog_pid`
+- 版本号 v1.2.0（versionCode 120）
+
 ## v1.1.0
 
 - WebUI 全新「液态玻璃」主题：动态极光背景、磨砂玻璃卡片、渐变描边、悬浮玻璃导航

@@ -19,6 +19,7 @@ struct PacketInfo {
     size_t payload_len = 0;
     uint32_t tcp_seq = 0;
     uint8_t tcp_flags = 0;
+    uint32_t ifindex = 0;
 };
 
 bool parse_packet(const uint8_t* data, size_t len, PacketInfo& out);
