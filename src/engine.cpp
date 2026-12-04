@@ -134,12 +134,12 @@ bool Engine::open_spoofer() {
         if (::setsockopt(raw6_fd_, IPPROTO_IPV6, IPV6_HDRINCL, &one, sizeof(one)) == 0) {
             any = true;
         } else {
-            log_warn(std::string("IPv6 IPV6_HDRINCL 设置失败: ") + strerror(errno));
+            log_warn(std::string("IPv6 raw 回退初始化失败（仍尝试 freebind）: ") + strerror(errno));
             ::close(raw6_fd_);
             raw6_fd_ = -1;
         }
     } else {
-        log_warn(std::string("无法创建 IPv6 DNS 伪造 socket: ") + strerror(errno));
+        log_warn(std::string("IPv6 raw 回退 socket 不可用（仍尝试 freebind）: ") + strerror(errno));
     }
     return any;
 }
@@ -311,6 +311,12 @@ void Engine::handle_dns(NfQueue& q, const NfPacket& p) {
         if (cfg_.dev && allow_log()) log_info("DNS 拦截 " + qname + " type=" + std::to_string(qtype));
         q.verdict(p.id, NF_DROP);
     } else {
+        if (pi.family == 6) {
+            static std::atomic<bool> warned {false};
+            if (!warned.exchange(true)) {
+                log_warn("IPv6 DNS 伪造发送失败，后续 IPv6 DNS 命中将放行");
+            }
+        }
         if (cfg_.dev && allow_log()) log_warn("DNS 伪造不可用，放行 " + qname);
         q.verdict(p.id, NF_ACCEPT);
     }
