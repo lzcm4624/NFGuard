@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#04060b">
+<title>NFGuard</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#04060b;--bg2:#0a1020;--text:#eef4ff;--muted:#93a1b8;
+  --accent:#5b9dff;--accent2:#a78bfa;--accent3:#67e8f9;
+  --ok:#34d399;--bad:#fb7185;--warn:#fbbf24;
+  --glass:rgba(255,255,255,.055);--glass-strong:rgba(255,255,255,.105);
+  --glass-soft:rgba(255,255,255,.032);--glass-border:rgba(255,255,255,.14);
+  --glass-highlight:rgba(255,255,255,.26);--line:rgba(255,255,255,.075);
+  --shadow:0 20px 54px rgba(0,0,0,.46);--shadow-soft:0 8px 24px rgba(0,0,0,.22);
+  --card-solid:#0f1726;--blur:18px;--ripple:rgba(255,255,255,.42);
+  --title-grad:linear-gradient(100deg,#f4f8ff 0%,#d4e6ff 48%,#cabaff 100%);
+}
+html[data-theme=light]{
+  color-scheme:light;
+  --bg:#eef3fb;--bg2:#e3ebf7;--text:#0f172a;--muted:#5c6b82;
+  --accent:#2563eb;--accent2:#7c3aed;--accent3:#0891b2;
+  --ok:#059669;--bad:#e11d48;--warn:#b45309;
+  --glass:rgba(255,255,255,.48);--glass-strong:rgba(255,255,255,.70);
+  --glass-soft:rgba(255,255,255,.30);--glass-border:rgba(15,23,42,.09);
+  --glass-highlight:rgba(255,255,255,.88);--line:rgba(15,23,42,.07);
+  --shadow:0 18px 40px rgba(30,64,175,.13);--shadow-soft:0 8px 20px rgba(30,64,175,.08);
+  --card-solid:#fff;--blur:18px;--ripple:rgba(37,99,235,.16);
+  --title-grad:linear-gradient(100deg,#0f172a 0%,#1e3a8a 55%,#5b21b6 100%);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg);-webkit-text-size-adjust:100%}
+body{
+  margin:0;min-height:100vh;
+  background:
+    radial-gradient(120% 80% at 12% 0%,rgba(52,120,255,.10),transparent 56%),
+    radial-gradient(100% 70% at 100% 14%,rgba(167,139,250,.09),transparent 56%),
+    linear-gradient(180deg,var(--bg) 0%,var(--bg2) 48%,var(--bg) 100%);
+  color:var(--text);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+  padding-bottom:calc(112px + env(safe-area-inset-bottom));
+  -webkit-font-smoothing:antialiased;overflow-x:hidden;
+}
+::selection{background:rgba(91,157,255,.35);color:#fff}
+
+/* 背景光晕：只用 transform 动画，避免大面积 blur 拖慢 WebView */
+.ambient{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+.orb{position:absolute;border-radius:50%;opacity:.72;will-change:transform;transform:translateZ(0)}
+.orb-a{width:72vmax;height:72vmax;left:-30vmax;top:-32vmax;background:radial-gradient(circle at 42% 42%,rgba(37,99,235,.62) 0%,rgba(37,99,235,.30) 30%,rgba(37,99,235,.09) 54%,transparent 71%);animation:driftA 24s ease-in-out infinite alternate}
+.orb-b{width:62vmax;height:62vmax;right:-28vmax;top:16vh;background:radial-gradient(circle at 46% 46%,rgba(139,92,246,.54) 0%,rgba(139,92,246,.25) 32%,rgba(139,92,246,.08) 55%,transparent 72%);animation:driftB 29s ease-in-out infinite alternate}
+.orb-c{width:52vmax;height:52vmax;left:8vw;bottom:-24vmax;background:radial-gradient(circle at 46% 46%,rgba(34,211,238,.36) 0%,rgba(34,211,238,.16) 34%,rgba(34,211,238,.05) 56%,transparent 72%);animation:driftC 34s ease-in-out infinite alternate}
+html[data-theme=light] .orb{opacity:.26}
+html[data-theme=light] .orb-a{background:radial-gradient(circle at 42% 42%,rgba(96,165,250,.55) 0%,rgba(96,165,250,.24) 32%,transparent 70%)}
+html[data-theme=light] .orb-b{background:radial-gradient(circle at 46% 46%,rgba(167,139,250,.48) 0%,rgba(167,139,250,.20) 32%,transparent 70%)}
+html[data-theme=light] .orb-c{background:radial-gradient(circle at 46% 46%,rgba(34,211,238,.30) 0%,rgba(34,211,238,.12) 34%,transparent 70%)}
+.grain{position:absolute;inset:0;opacity:.055;mix-blend-mode:overlay;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");background-size:180px 180px}
+@keyframes driftA{to{transform:translate3d(10vmax,7vmax,0) scale(1.12)}}
+@keyframes driftB{to{transform:translate3d(-8vmax,10vmax,0) scale(1.08)}}
+@keyframes driftC{to{transform:translate3d(7vmax,-8vmax,0) scale(1.14)}}
+
+/* 导航下方渐隐，避免页面内容在玻璃条后面显得脏 */
+body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(104px + env(safe-area-inset-bottom));z-index:15;pointer-events:none;background:linear-gradient(180deg,transparent 0%,rgba(4,6,11,.28) 26%,rgba(4,6,11,.82) 68%,rgba(4,6,11,.96) 100%)}
+html[data-theme=light] body::after{background:linear-gradient(180deg,transparent 0%,rgba(238,243,251,.34) 26%,rgba(238,243,251,.86) 68%,rgba(238,243,251,.97) 100%)}
+.shell{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 14px 30px}
+header{display:flex;align-items:center;gap:11px;margin-bottom:16px}
+.brand{min-width:0}
+.logo{position:relative;width:42px;height:42px;flex:none;border-radius:14px;background:linear-gradient(135deg,#4cc9ff,#5b6cff 46%,#b36bff);display:grid;place-items:center;font-weight:850;color:#fff;font-size:14px;letter-spacing:.4px;box-shadow:0 10px 30px rgba(76,141,255,.34),inset 0 1px 0 rgba(255,255,255,.55);animation:floatLogo 7s ease-in-out infinite;isolation:isolate}
+.logo span{position:relative;z-index:1;text-shadow:0 1px 8px rgba(0,0,0,.28)}
+.logo::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(155deg,rgba(255,255,255,.55),transparent 42%,rgba(255,255,255,.10) 100%);mix-blend-mode:screen;pointer-events:none}
+@keyframes floatLogo{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+.title{font-size:20px;font-weight:800;letter-spacing:-.45px;white-space:nowrap;color:var(--text)}
+@supports ((-webkit-background-clip:text) or (background-clip:text)){
+  .title{background:var(--title-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+}
+.sub{font-size:11px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+.sp{flex:1}
+.iconbtn{width:40px;height:40px;flex:none;border-radius:14px;border:1px solid var(--glass-border);background:linear-gradient(155deg,var(--glass-strong),var(--glass));color:var(--text);display:grid;place-items:center;cursor:pointer;box-shadow:inset 0 1px 0 var(--glass-highlight),var(--shadow-soft);transition:transform .2s cubic-bezier(.2,.8,.2,1),border-color .2s}
+.iconbtn:active{transform:scale(.94)}
+.iconbtn svg{width:18px;height:18px;display:block}
+#themeBtn .moon{display:none}
+html[data-theme=light] #themeBtn .sun{display:none}
+html[data-theme=light] #themeBtn .moon{display:block}
+.pill{display:flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--glass-border);border-radius:99px;background:linear-gradient(155deg,var(--glass-strong),var(--glass));box-shadow:inset 0 1px 0 var(--glass-highlight);font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:.3s}
+.dot.on{background:var(--ok);box-shadow:0 0 0 4px rgba(52,211,153,.14),0 0 16px rgba(52,211,153,.75);animation:pulseDot 2.2s ease-in-out infinite}
+.dot.err{background:var(--bad);box-shadow:0 0 0 4px rgba(251,113,133,.14),0 0 14px rgba(251,113,133,.55)}
+@keyframes pulseDot{0%,100%{box-shadow:0 0 0 3px rgba(52,211,153,.10),0 0 12px rgba(52,211,153,.5)}50%{box-shadow:0 0 0 6px rgba(52,211,153,.035),0 0 22px rgba(52,211,153,.85)}}
+
+.page{display:none}
+.page.active{display:block;animation:pageIn .42s cubic-bezier(.2,.8,.2,1)}
+@keyframes pageIn{from{opacity:0;transform:translateY(10px) scale(.996)}to{opacity:1;transform:none}}
+.page.active .card{animation:cardIn .55s cubic-bezier(.2,.8,.2,1) both}
+.page.active .card:nth-child(2){animation-delay:.05s}
+.page.active .card:nth-child(3){animation-delay:.1s}
+.page.active .card:nth-child(4){animation-delay:.15s}
+@keyframes cardIn{from{opacity:0;transform:translateY(12px) scale(.992)}to{opacity:1;transform:none}}
+
+/* 液态玻璃卡片 */
+.card{
+  position:relative;overflow:hidden;border-radius:22px;padding:16px;margin-bottom:14px;
+  background:linear-gradient(148deg,var(--glass-strong),var(--glass) 46%,var(--glass-soft));
+  border:1px solid var(--glass-border);
+  box-shadow:var(--shadow),inset 0 1px 0 var(--glass-highlight),inset 0 -1px 0 rgba(255,255,255,.02);
+  backdrop-filter:blur(var(--blur)) saturate(165%);
+  -webkit-backdrop-filter:blur(var(--blur)) saturate(165%);
+}
+.card>*{position:relative;z-index:1}
+@media (hover:hover){.card:hover{border-color:rgba(255,255,255,.20)}}
+html[data-theme=light] .card{box-shadow:var(--shadow),inset 0 1px 0 var(--glass-highlight)}
+.hero{
+  background:
+    radial-gradient(120% 130% at 100% 0%,rgba(91,157,255,.20),transparent 52%),
+    radial-gradient(110% 120% at 0% 100%,rgba(167,139,250,.15),transparent 55%),
+    linear-gradient(148deg,var(--glass-strong),var(--glass));
+  border-color:rgba(255,255,255,.18);
+  box-shadow:0 24px 70px rgba(37,99,235,.16),var(--shadow),inset 0 1px 0 rgba(255,255,255,.32);
+}
+html[data-theme=light] .hero{box-shadow:0 22px 55px rgba(37,99,235,.16),var(--shadow),inset 0 1px 0 rgba(255,255,255,.9)}
+.hero::after{content:"";position:absolute;top:-80%;left:-72%;width:52%;height:260%;z-index:0;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(255,255,255,.12),transparent);transform:rotate(20deg);animation:sheen 9s ease-in-out infinite}
+@keyframes sheen{0%,58%{transform:translateX(0) rotate(20deg)}78%,100%{transform:translateX(440%) rotate(20deg)}}
+@supports (mask-composite:exclude){
+  .hero{border-color:transparent}
+  .hero::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;z-index:0;pointer-events:none;background:linear-gradient(120deg,rgba(103,232,249,.58),rgba(91,157,255,.24),rgba(167,139,250,.60),rgba(103,232,249,.58));background-size:240% 240%;animation:borderFlow 9s linear infinite;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+}
+@keyframes borderFlow{to{background-position:240% 0}}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:13px}
+.metric{position:relative;overflow:hidden;border-radius:15px;padding:10px;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.035));border:1px solid var(--glass-border);box-shadow:inset 0 1px 0 var(--glass-highlight)}
+.metric::after{content:"";position:absolute;left:10px;right:10px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(103,232,249,.55),transparent)}
+html[data-theme=light] .metric{background:linear-gradient(160deg,rgba(255,255,255,.66),rgba(255,255,255,.36))}
+.metric b{display:block;font-size:19px;font-weight:750;letter-spacing:-.35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.metric span{font-size:10.5px;color:var(--muted)}
+h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.85px;color:var(--muted);margin:0 0 9px;font-weight:700}
+h2::before{content:"";display:inline-block;width:14px;height:1px;margin-right:8px;vertical-align:middle;background:linear-gradient(90deg,var(--accent),transparent)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+/* 玻璃按钮 + 点击水波 */
+button{position:relative;overflow:hidden;font:inherit;border:1px solid var(--glass-border);background:linear-gradient(160deg,var(--glass-strong),var(--glass));color:var(--text);border-radius:14px;padding:11px 15px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 var(--glass-highlight),var(--shadow-soft);transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .25s,border-color .2s,background .25s;backdrop-filter:none;-webkit-backdrop-filter:none}
+button:active{transform:scale(.96)}
+button:disabled{opacity:.42;pointer-events:none}
+button.primary:disabled{opacity:1;background:linear-gradient(135deg,rgba(148,163,184,.18),rgba(148,163,184,.08));border-color:var(--glass-border);color:var(--muted);box-shadow:none;animation:none}
+button.primary{background:linear-gradient(135deg,#4f8dff,#7c5cff 55%,#b06bff);background-size:190% 190%;border-color:rgba(255,255,255,.22);color:#fff;box-shadow:0 12px 30px rgba(91,108,255,.35),inset 0 1px 0 rgba(255,255,255,.48);animation:primaryFlow 8s ease infinite}
+@keyframes primaryFlow{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+button.danger{background:linear-gradient(160deg,rgba(251,113,133,.18),rgba(251,113,133,.06));border-color:rgba(251,113,133,.34);color:var(--bad);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+button.ghost{background:rgba(255,255,255,.035);border-color:var(--glass-border);box-shadow:none;color:var(--muted);font-weight:600}
+html[data-theme=light] button.ghost{background:rgba(255,255,255,.35)}
+button.on{background:linear-gradient(160deg,rgba(52,211,153,.20),rgba(52,211,153,.06));border-color:rgba(52,211,153,.38);color:var(--ok)}
+.ripple{position:absolute;border-radius:50%;pointer-events:none;z-index:0;background:radial-gradient(circle,var(--ripple) 0%,transparent 62%);transform:scale(0);animation:ripple .68s ease-out forwards}
+@keyframes ripple{to{transform:scale(1);opacity:0}}
+.seg{display:flex;background:rgba(0,0,0,.16);border:1px solid var(--glass-border);border-radius:16px;padding:4px;gap:4px;box-shadow:inset 0 2px 8px rgba(0,0,0,.16)}
+html[data-theme=light] .seg{background:rgba(15,23,42,.05);box-shadow:inset 0 1px 4px rgba(15,23,42,.08)}
+.seg button{flex:1;border:0;background:transparent;padding:9px 5px;border-radius:12px;font-size:12px;color:var(--muted);white-space:nowrap;box-shadow:none;backdrop-filter:none}
+@media (max-width:360px){.seg button{font-size:11px;padding-left:3px;padding-right:3px}}
+.seg button.active{background:linear-gradient(160deg,rgba(255,255,255,.17),rgba(255,255,255,.05));color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 4px 14px rgba(0,0,0,.18)}
+html[data-theme=light] .seg button.active{background:rgba(255,255,255,.92);box-shadow:inset 0 1px 0 #fff,0 4px 12px rgba(30,64,175,.12)}
+
+/* 表单与开关 */
+.field{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.field:last-child{border-bottom:0}
+.field .label{font-size:13px;font-weight:650}
+.field .hint{font-size:11px;color:var(--muted);margin-top:1px}
+.switch{width:50px;height:30px;border-radius:99px;background:rgba(0,0,0,.22);border:1px solid var(--glass-border);position:relative;cursor:pointer;flex:none;box-shadow:inset 0 2px 6px rgba(0,0,0,.22);transition:background .3s,border-color .3s,box-shadow .3s}
+html[data-theme=light] .switch{background:rgba(15,23,42,.10);box-shadow:inset 0 2px 5px rgba(15,23,42,.12)}
+html[data-theme=light] .switch.on{background:linear-gradient(135deg,rgba(5,150,105,.48),rgba(16,185,129,.26));border-color:rgba(5,150,105,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 0 20px rgba(16,185,129,.18)}
+.switch::after{content:"";position:absolute;top:2px;left:3px;width:24px;height:24px;border-radius:50%;background:linear-gradient(160deg,#fff,#c7d2e5);box-shadow:0 2px 7px rgba(0,0,0,.35);transition:left .3s cubic-bezier(.2,.9,.2,1.15),background .3s,box-shadow .3s}
+.switch.on{background:linear-gradient(135deg,rgba(52,211,153,.58),rgba(34,197,94,.32));border-color:rgba(52,211,153,.52);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 0 22px rgba(52,211,153,.22)}
+.switch.on::after{left:23px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.28),0 0 12px rgba(255,255,255,.55)}
+input[type=text],textarea,select{font:inherit;width:100%;min-width:0;background:rgba(0,0,0,.16);color:var(--text);border:1px solid var(--glass-border);border-radius:14px;padding:11px 12px;outline:none;box-shadow:inset 0 2px 6px rgba(0,0,0,.12);transition:border-color .2s,box-shadow .2s,background .2s}
+html[data-theme=light] input[type=text],html[data-theme=light] textarea,html[data-theme=light] select{background:rgba(255,255,255,.58);box-shadow:inset 0 1px 4px rgba(15,23,42,.06)}
+input[type=text]:focus,textarea:focus,select:focus{border-color:rgba(91,157,255,.58);box-shadow:0 0 0 4px rgba(91,157,255,.12),inset 0 1px 4px rgba(0,0,0,.10)}
+textarea{min-height:180px;resize:vertical;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+select{width:auto;min-width:110px;padding-right:30px}
+
+/* 应用列表 */
+.applist{max-height:52vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--glass-border);border-radius:16px;margin-top:10px;background:rgba(0,0,0,.12);box-shadow:inset 0 1px 6px rgba(0,0,0,.12)}
+html[data-theme=light] .applist{background:rgba(255,255,255,.34);box-shadow:inset 0 1px 4px rgba(15,23,42,.05)}
+.app{display:flex;align-items:center;gap:10px;padding:11px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .2s}
+.app:last-child{border-bottom:0}
+.app.selected{background:linear-gradient(90deg,rgba(91,157,255,.17),rgba(167,139,250,.07))}
+html[data-theme=light] .app.selected{background:linear-gradient(90deg,rgba(37,99,235,.10),rgba(124,58,237,.05))}
+.check{width:20px;height:20px;border-radius:7px;border:1.5px solid var(--glass-border);display:grid;place-items:center;flex:none;font-size:12px;color:#fff;background:rgba(255,255,255,.04);transition:.2s}
+.app.selected .check{background:linear-gradient(135deg,var(--accent),var(--accent2));border-color:transparent;box-shadow:0 4px 12px rgba(91,108,255,.30)}
+.app .info{min-width:0;flex:1}
+.app .info b{display:block;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app .info span{display:block;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{font-size:9.5px;padding:2px 7px;border-radius:99px;background:rgba(255,255,255,.06);color:var(--muted);flex:none;border:1px solid var(--glass-border)}
+.badge.good{color:var(--ok);background:rgba(52,211,153,.10);border-color:rgba(52,211,153,.22)}
+.empty{text-align:center;color:var(--muted);font-size:12px;padding:24px 10px}
+
+/* 日志与终端 */
+pre{background:linear-gradient(180deg,rgba(2,6,14,.86),rgba(4,9,18,.78));color:#d7e2f2;border:1px solid rgba(255,255,255,.10);border-radius:14px;padding:12px;font:11px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+html[data-theme=light] pre{background:linear-gradient(180deg,rgba(9,14,26,.94),rgba(15,23,42,.90));color:#d7e2f2;border-color:rgba(15,23,42,.20)}
+.tabs{display:flex;gap:5px;margin-bottom:10px;padding:4px;border-radius:15px;background:rgba(0,0,0,.14);border:1px solid var(--glass-border)}
+html[data-theme=light] .tabs{background:rgba(15,23,42,.05)}
+.tabs button{flex:1;padding:8px;font-size:12px;color:var(--muted);border:0;background:transparent;box-shadow:none;border-radius:11px}
+.tabs button.active{background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+html[data-theme=light] .tabs button.active{background:rgba(255,255,255,.9);box-shadow:0 3px 10px rgba(30,64,175,.10)}
+.toast{position:fixed;left:50%;bottom:calc(106px + env(safe-area-inset-bottom));transform:translate(-50%,18px) scale(.96);background:linear-gradient(160deg,var(--glass-strong),var(--glass));border:1px solid var(--glass-border);color:var(--text);padding:11px 17px;border-radius:15px;font-size:12px;font-weight:650;opacity:0;pointer-events:none;transition:opacity .3s,transform .35s cubic-bezier(.2,.8,.2,1);z-index:30;max-width:min(92vw,430px);text-align:center;box-shadow:var(--shadow),inset 0 1px 0 var(--glass-highlight);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
+.toast.show{opacity:1;transform:translate(-50%,0) scale(1)}
+.busy{position:fixed;inset:0;background:rgba(3,7,18,.46);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:none;place-items:center;z-index:40}
+html[data-theme=light] .busy{background:rgba(238,243,251,.50)}
+.busy.show{display:grid}
+.busy .box{background:linear-gradient(160deg,var(--glass-strong),var(--glass));border:1px solid var(--glass-border);border-radius:18px;padding:18px 22px;font-size:13px;font-weight:650;display:flex;align-items:center;gap:11px;max-width:84vw;box-shadow:var(--shadow),inset 0 1px 0 var(--glass-highlight);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.spinner{width:18px;height:18px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 悬浮液态玻璃导航 */
+nav{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 24px));display:flex;gap:4px;padding:7px;border-radius:24px;background:linear-gradient(160deg,var(--glass-strong),var(--glass));border:1px solid var(--glass-border);box-shadow:0 20px 50px rgba(0,0,0,.44),inset 0 1px 0 var(--glass-highlight);backdrop-filter:blur(26px) saturate(180%);-webkit-backdrop-filter:blur(26px) saturate(180%);z-index:20}
+html[data-theme=light] nav{box-shadow:0 18px 40px rgba(30,64,175,.18),inset 0 1px 0 rgba(255,255,255,.9)}
+nav button{flex:1;background:transparent;border:0;color:var(--muted);font-size:10.5px;font-weight:650;padding:8px 2px;border-radius:17px;display:flex;flex-direction:column;align-items:center;gap:3px;box-shadow:none;transition:color .2s,background .25s,transform .2s}
+nav button .ico{display:grid;place-items:center;font-size:0;line-height:1;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+nav button .ico svg{width:21px;height:21px;display:block}
+nav button.active{color:#fff;background:linear-gradient(155deg,rgba(91,157,255,.42),rgba(167,139,250,.20));box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 6px 18px rgba(59,130,246,.20)}
+nav button.active .ico{transform:translateY(-1px) scale(1.08)}
+nav button.active::after{content:"";position:absolute;bottom:4px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;opacity:.75}
+html[data-theme=light] nav button.active{color:#1d4ed8;background:linear-gradient(155deg,rgba(37,99,235,.14),rgba(124,58,237,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 5px 14px rgba(37,99,235,.12)}
+.note{font-size:11px;color:var(--muted);line-height:1.65}
+.warn{color:var(--warn)}
+.err{color:var(--bad)}
+.good{color:var(--ok)}
+.split{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.kv{font-size:11.5px;color:var(--muted)}
+.kv b{color:var(--text);font-weight:650}
+
+/* 滚动条与可访问性 */
+*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:99px}
+html[data-theme=light] ::-webkit-scrollbar-thumb{background:rgba(15,23,42,.18)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .card,nav,.toast,.busy .box{background:var(--card-solid)}
+}
+body.paused *,body.paused *::before,body.paused *::after{animation-play-state:paused!important}
+@media (max-width:380px){
+  .shell{padding-left:11px;padding-right:11px}
+  .title{font-size:18px}
+  .sub{max-width:38vw}
+  .card{padding:14px;border-radius:19px}
+  .metric{padding:9px 8px}
+  .metric b{font-size:16px}
+  .metrics{gap:6px}
+  .pill{padding:6px 8px;font-size:10px}
+  .iconbtn{width:36px;height:36px}
+}
+@media (max-width:340px){
+  .sub{display:none}
+  .title{font-size:19px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
+
+</style>
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <div class="orb orb-a"></div>
+  <div class="orb orb-b"></div>
+  <div class="orb orb-c"></div>
+  <div class="grain"></div>
+</div>
+<div class="shell">
+  <header>
+    <div class="logo"><span>NF</span></div>
+    <div class="brand">
+      <div class="title">NFGuard</div>
+      <div class="sub" id="subtitle">连接引擎中…</div>
+    </div>
+    <div class="sp"></div>
+    <button class="iconbtn" id="themeBtn" title="切换主题" aria-label="切换亮色或暗色主题">
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M2.5 12h2M19.5 12h2M4.5 19.5l1.4-1.4M18.1 5.9l1.4-1.4"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5Z"/></svg>
+    </button>
+    <div class="pill"><span class="dot" id="dot"></span><span id="statusText">读取中</span></div>
+  </header>
+
+  <!-- 首页 -->
+  <section class="page active" id="page-home">
+    <div class="card hero">
+      <div class="split">
+        <div>
+          <div style="font-size:13px;font-weight:750" id="heroTitle">NFGuard 引擎</div>
+          <div class="note" id="heroDesc">读取状态中…</div>
+        </div>
+        <div class="badge" id="heroBadge">-</div>
+      </div>
+      <div class="metrics">
+        <div class="metric"><b id="mRules">-</b><span>生效规则</span></div>
+        <div class="metric"><b id="mBlocked">-</b><span>已拦截</span></div>
+        <div class="metric"><b id="mHits">-</b><span>命中流量</span></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="btnStart">启动</button>
+        <button class="danger" id="btnStop">停止</button>
+        <button id="btnSync">同步规则</button>
+      </div>
+      <div class="note" style="margin-top:10px" id="updateLine">云端规则：未同步</div>
+    </div>
+
+    <div class="card">
+      <h2>规则强度</h2>
+      <div class="seg" id="modeSeg">
+        <button data-mode="1">Hosts · 轻量</button>
+        <button data-mode="2" title="Hosts 与 AdGuard 规则同时生效">Hosts + AdGuard</button>
+      </div>
+      <div style="height:12px"></div>
+      <h2>拦截范围</h2>
+      <div class="seg" id="scopeSeg">
+        <button data-scope="1">全局拦截</button>
+        <button data-scope="2">仅选中应用</button>
+      </div>
+      <div style="height:12px"></div>
+      <div class="field">
+        <div><div class="label">阻止 QUIC</div><div class="hint">关闭后 UDP 443 放行，广告可能绕过</div></div>
+        <div class="switch" id="swQuic"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>最近拦截</h2>
+      <pre id="homeBlocked">加载中…</pre>
+      <div class="row" style="margin-top:9px"><button id="btnHomeBlocked">刷新拦截记录</button></div>
+    </div>
+  </section>
+
+  <!-- 应用 -->
+  <section class="page" id="page-apps">
+    <div class="card">
+      <h2>按应用分流</h2>
+      <div class="note" id="appsScopeNote">全局模式：勾选的应用会绕过拦截。</div>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="appSearch" placeholder="搜索应用名或包名" style="flex:1;min-width:180px">
+        <select id="appFilter"><option value="all">全部</option><option value="user">用户应用</option><option value="system">系统应用</option></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <span class="kv" id="appCount">0 个已选</span>
+        <span class="sp"></span>
+        <button class="ghost" id="btnReloadApps">刷新列表</button>
+        <button class="ghost" id="btnClearApps">清空</button>
+      </div>
+      <div class="applist" id="appList"><div class="empty">正在读取应用…</div></div>
+      <div class="row" style="margin-top:10px"><button class="primary" id="btnSaveApps">保存名单</button></div>
+    </div>
+  </section>
+
+  <!-- 规则 -->
+  <section class="page" id="page-rules">
+    <div class="card">
+      <div class="tabs">
+        <button class="active" data-rule="black">黑名单</button>
+        <button data-rule="white">白名单</button>
+      </div>
+      <div class="note" id="rulesNote">一行一个域名；黑名单支持 0.0.0.0 domain 和 @@domain（例外）。</div>
+      <textarea id="ruleText" placeholder="example.com&#10;0.0.0.0 ads.example.com&#10;@@safe.example.com"></textarea>
+      <div class="row" style="margin-top:9px">
+        <span class="kv" id="ruleCount">0 行</span>
+        <span class="sp"></span>
+        <button class="ghost" id="btnReloadRules">重新读取</button>
+        <button class="primary" id="btnSaveRules">保存并生效</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>云端规则</h2>
+      <div class="note">默认源：anti-ad（国内，每日更新）+ AdGuard DNS filter。可在「设置」里增删，保存后点同步。</div>
+      <div class="row" style="margin-top:10px"><button id="btnSync2">立即同步</button><button class="ghost" id="btnSettingsFromRules">管理规则源</button></div>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="page" id="page-logs">
+    <div class="card">
+      <div class="tabs">
+        <button class="active" data-log="engine">运行日志</button>
+        <button data-log="blocked">拦截记录</button>
+        <button data-log="update">同步日志</button>
+      </div>
+      <pre id="logBox">加载中…</pre>
+      <div class="row" style="margin-top:9px">
+        <button id="btnReloadLog">刷新</button>
+        <button class="ghost" id="btnClearLog">清空当前日志</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="page" id="page-settings">
+    <div class="card">
+      <h2>规则源</h2>
+      <div class="note">每行一个 HTTPS 地址，支持 txt / gz / AdGuard / hosts；可用 | 分隔主备，主地址失败自动切换。最多 16 个。</div>
+      <textarea id="cfgUrls" style="min-height:120px" placeholder="https://anti-ad.net/adguard.txt"></textarea>
+      <div class="field" style="margin-top:8px">
+        <div><div class="label">自动更新</div><div class="hint">后台定时同步，无需重启</div></div>
+        <div class="switch" id="swAuto"></div>
+      </div>
+      <div class="field">
+        <div><div class="label">更新间隔</div><div class="hint">规则源的推荐更新周期</div></div>
+        <select id="cfgHours">
+          <option value="6">6 小时</option>
+          <option value="12">12 小时</option>
+          <option value="24">24 小时</option>
+          <option value="48">48 小时</option>
+          <option value="72">72 小时</option>
+        </select>
+      </div>
+      <div class="field">
+        <div><div class="label">上游 DNS</div><div class="hint">仅用于下载规则，多个用逗号分隔</div></div>
+        <input type="text" id="cfgDns" style="max-width:220px" placeholder="223.5.5.5">
+      </div>
+      <div class="field">
+        <div><div class="label">拦截 DNS</div><div class="hint">命中后伪造 NXDOMAIN；失败自动放行</div></div>
+        <div class="switch" id="swDns"></div>
+      </div>
+      <div class="field">
+        <div><div class="label">IPv6 规则</div><div class="hint">同时下发 ip6tables 规则</div></div>
+        <div class="switch" id="swIpv6"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="primary" id="btnSaveCfg">保存设置</button></div>
+    </div>
+
+    <div class="card">
+      <h2>诊断</h2>
+      <pre id="diagBox">点「运行诊断」检查内核 NFQUEUE / iptables / 权限。</pre>
+      <div class="row" style="margin-top:9px"><button id="btnDiag">运行诊断</button></div>
+    </div>
+
+    <div class="card">
+      <h2>关于</h2>
+      <div class="note" id="aboutLine">NFGuard · KernelSU / APatch 模块</div>
+      <div class="note" style="margin-top:6px">数据目录 /data/adb/nfguard · 规则目录 /data/adb/nfguard/rules</div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="busy" id="busy"><div class="box"><div class="spinner"></div><span id="busyLabel">处理中…</span></div></div>
+
+<nav>
+  <button class="active" data-page="home"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M9.5 20v-5h5v5"/></svg></span>首页</button>
+  <button data-page="apps"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg></span>应用</button>
+  <button data-page="rules"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg></span>规则</button>
+  <button data-page="logs"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8h4"/><path d="M9 12h6M9 15.5h6M9 19h4"/></svg></span>日志</button>
+  <button data-page="settings"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h7M15 7h5"/><circle cx="13" cy="7" r="2"/><path d="M4 17h5M13 17h7"/><circle cx="11" cy="17" r="2"/></svg></span>设置</button>
+</nav>
+
+<script>
+const BIN = "/data/adb/modules/nfguard/bin/nfguard";
+const HOME = "/data/adb/nfguard";
+
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+
+const S = {
+  st: null,
+  page: "home",
+  apps: [],
+  selected: new Set(),
+  revision: "",
+  userSet: new Set(),
+  labels: {},
+  appsLoaded: false,
+  ruleKind: "black",
+  logKind: "engine",
+  busy: 0,
+  syncOutput: ""
+};
+
+let toastTimer = null;
+function toast(msg, ms = 2400) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+async function withBusy(label, fn) {
+  S.busy++;
+  $("#busyLabel").textContent = label;
+  $("#busy").classList.add("show");
+  try {
+    return await fn();
+  } finally {
+    S.busy--;
+    if (S.busy <= 0) { S.busy = 0; $("#busy").classList.remove("show"); }
+  }
+}
+
+async function exec(cmd) {
+  try {
+    let r;
+    if (window.ksu && typeof ksu.exec === "function") r = await ksu.exec(cmd);
+    else if (window.apatch && typeof apatch.exec === "function") r = await apatch.exec(cmd);
+    else return { code: -1, out: "", err: "未检测到 KernelSU / APatch 环境" };
+    if (typeof r === "string") return { code: 0, out: r, err: "" };
+    return {
+      code: Number(r.errno ?? r.code ?? 0),
+      out: String(r.stdout ?? r.out ?? ""),
+      err: String(r.stderr ?? r.err ?? "")
+    };
+  } catch (e) {
+    return { code: -1, out: "", err: String(e) };
+  }
+}
+
+function lastJson(text) {
+  const lines = String(text || "").split(/\r?\n/).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { const j = JSON.parse(lines[i]); if (j && typeof j === "object") return j; } catch (e) {}
+  }
+  return null;
+}
+
+function pretty(text) {
+  const j = lastJson(text);
+  return j ? JSON.stringify(j, null, 2) : String(text || "无输出").trim();
+}
+
+function fmt(n) { return Number(n || 0).toLocaleString("zh-CN"); }
+function fmtMetric(n) {
+  n = Number(n) || 0;
+  if (n >= 100000) {
+    const v = n / 10000;
+    return (v >= 100 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, "") + "万";
+  }
+  return fmt(n);
+}
+
+const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function setNum(el, value) {
+  if (!el) return;
+  const to = Number(value) || 0;
+  const from = Number(el.dataset.v || 0);
+  el.dataset.v = String(to);
+  if (el._raf) { cancelAnimationFrame(el._raf); el._raf = 0; }
+  el.title = fmt(to);
+  if (reduceMotion || from === to) { el.textContent = fmtMetric(to); return; }
+  const t0 = performance.now(), dur = 620;
+  const tick = t => {
+    const p = Math.min(1, (t - t0) / dur);
+    const ease = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmtMetric(Math.round(from + (to - from) * ease));
+    if (p < 1) el._raf = requestAnimationFrame(tick); else el._raf = 0;
+  };
+  el._raf = requestAnimationFrame(tick);
+}
+
+function b64(str) {
+  return btoa(unescape(encodeURIComponent(str)));
+}
+
+function parseList(j) { return j && Array.isArray(j.packages) ? j.packages : []; }
+
+/* ---------- 状态 ---------- */
+async function refreshStatus(render = true) {
+  const r = await exec(BIN + " --status");
+  if (r.code !== 0) {
+    $("#subtitle").textContent = r.err || "执行状态命令失败";
+    $$(".dot").forEach(d => d.className = "dot err");
+    return null;
+  }
+  const st = lastJson(r.out);
+  if (!st) return null;
+  S.st = st;
+  if (render) { renderHeader(); renderHome(); }
+  return st;
+}
+
+function renderHeader() {
+  const st = S.st;
+  if (!st) return;
+  const running = !!st.running;
+  const err = st.runtime === "error";
+  const dot = $("#dot");
+  dot.className = "dot" + (err ? " err" : running ? " on" : "");
+  $("#statusText").textContent = err ? "规则异常" : running ? "运行中" : "已停止";
+  $("#subtitle").textContent = running
+    ? (st.iptables_active ? "引擎与 iptables 已就绪" : "引擎运行，规则未完全生效")
+    : "引擎未运行";
+}
+
+function renderHome() {
+  const st = S.st;
+  if (!st) return;
+  const running = !!st.running;
+  $("#heroTitle").textContent = running ? "防护已开启" : "防护已停止";
+  $("#heroDesc").textContent = running
+    ? (st.scope === 2 ? "只处理选中应用的直连流量" : "处理全局 DNS / TLS / HTTP 流量")
+    : "启动后接管规则范围内的流量";
+  $("#heroBadge").textContent = running ? (st.mode === 2 ? "完整规则" : "轻量规则") : "未运行";
+  $("#heroBadge").className = "badge " + (running ? "good" : "");
+  setNum($("#mRules"), st.rules_black);
+  setNum($("#mBlocked"), st.blocked);
+  setNum($("#mHits"), st.hits);
+  $("#btnStart").disabled = running;
+  $("#btnStop").disabled = !running;
+
+  $$("#modeSeg button").forEach(b => b.classList.toggle("active", Number(b.dataset.mode) === Number(st.mode)));
+  $$("#scopeSeg button").forEach(b => b.classList.toggle("active", Number(b.dataset.scope) === Number(st.scope)));
+  $("#swQuic").classList.toggle("on", !!st.block_quic);
+
+  let line = "云端规则：";
+  if (st.last_update) line += "上次同步 " + st.last_update;
+  else line += "尚未同步";
+  if (st.update_busy) line += " · 正在同步…";
+  else if (st.update_status === "error") line += " · <span class='err'>失败</span>";
+  else if (st.update_status === "partial") line += " · <span class='warn'>部分源失败</span>";
+  $("#updateLine").innerHTML = line;
+  $("#aboutLine").textContent = "NFGuard " + (st.version || "") + " · KernelSU / APatch 模块";
+}
+
+/* ---------- 操作 ---------- */
+async function simpleAction(cmd, busyLabel, okText) {
+  try {
+    await withBusy(busyLabel, async () => {
+      const r = await exec(cmd);
+      const j = lastJson(r.out);
+      if (r.code !== 0 || (j && j.status === "error")) {
+        throw new Error((j && j.error) || r.err || "操作失败");
+      }
+    });
+    toast(okText);
+  } catch (e) {
+    toast(e.message || "操作失败", 3200);
+  }
+  await refreshStatus();
+  if (S.page === "logs") loadLog();
+}
+
+$("#btnStart").onclick = () => simpleAction(BIN + " --start", "正在启动…", "已启动");
+$("#btnStop").onclick = () => simpleAction(BIN + " --stop", "正在停止…", "已停止");
+$("#btnSync").onclick = syncNow;
+$("#btnSync2").onclick = syncNow;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function syncNow() {
+  try {
+    await withBusy("正在同步云端规则…", async () => {
+      const r = await exec(BIN + " --update-bg");
+      const j = lastJson(r.out);
+      if (!j || j.status !== "started") {
+        throw new Error(j && j.status === "busy" ? "已有同步任务在运行" : ((j && j.error) || "无法启动同步"));
+      }
+      await sleep(1200);
+      for (let i = 0; i < 240; i++) {
+        const st = lastJson((await exec(BIN + " --update-status")).out);
+        if (st && !st.busy) {
+          if (st.ok) {
+            toast(st.changed === 0 ? "规则已是最新" : ("规则已更新：" + fmt(st.lines) + " 行"), 3000);
+            return;
+          }
+          throw new Error(st.error || "同步失败");
+        }
+        await sleep(1000);
+      }
+      throw new Error("同步超时，后台任务可能仍在运行");
+    });
+  } catch (e) {
+    toast(e.message || "同步失败", 4200);
+  }
+  await refreshStatus();
+  if (S.page === "logs") loadLog();
+}
+
+$$("#modeSeg button").forEach(b => b.onclick = async () => {
+  if (S.busy) return;
+  await simpleAction(BIN + " --mode " + b.dataset.mode, "切换规则强度…", "规则强度已切换");
+});
+$$("#scopeSeg button").forEach(b => b.onclick = async () => {
+  if (S.busy) return;
+  await simpleAction(BIN + " --scope " + (b.dataset.scope === "2" ? "apps" : "global"), "切换拦截范围…", "拦截范围已切换");
+  S.appsLoaded = false;
+  if (S.page === "apps") loadApps();
+});
+$("#swQuic").onclick = async () => {
+  if (S.busy) return;
+  const on = !$("#swQuic").classList.contains("on");
+  await simpleAction(BIN + " --quic " + (on ? "on" : "off"), "切换 QUIC 拦截…", on ? "QUIC 拦截已开启" : "QUIC 拦截已关闭");
+};
+
+/* ---------- 页面切换 ---------- */
+function switchPage(page) {
+  S.page = page;
+  $$(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
+  $$("nav button").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+  if (page === "apps") loadApps();
+  if (page === "rules") loadRules();
+  if (page === "logs") loadLog();
+  if (page === "settings") loadConfig();
+  if (page === "home") { refreshStatus(); loadHomeBlocked(); }
+  scrollTo({ top: 0, behavior: "smooth" });
+}
+$$("nav button").forEach(b => b.onclick = () => switchPage(b.dataset.page));
+
+/* ---------- 应用 ---------- */
+async function loadLabels(pkgs) {
+  S.labels = {};
+  if (!window.ksu || typeof ksu.getPackagesInfo !== "function") return;
+  try {
+    const slice = pkgs.slice(0, 240);
+    for (let i = 0; i < slice.length; i += 80) {
+      const chunk = slice.slice(i, i + 80);
+      const raw = await ksu.getPackagesInfo(JSON.stringify(chunk));
+      const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+      for (const it of (arr || [])) {
+        if (it && it.packageName && it.appLabel) S.labels[it.packageName] = it.appLabel;
+      }
+    }
+  } catch (e) {}
+}
+
+async function loadApps() {
+  if (S.busy) return;
+  await withBusy("正在读取应用列表…", async () => {
+    const inst = lastJson((await exec(BIN + " --apps-list installed")).out);
+    if (!inst || inst.status !== "listed") {
+      $("#appList").innerHTML = '<div class="empty">读取应用列表失败：' + escapeHtml((inst && inst.error) || "未知错误") + "</div>";
+      return;
+    }
+    const user = lastJson((await exec(BIN + " --apps-list user")).out);
+    S.userSet = new Set(parseList(user));
+    S.apps = parseList(inst);
+    const scope = Number(S.st && S.st.scope === 2 ? 2 : 1);
+    const cur = lastJson((await exec(BIN + " --apps-list " + (scope === 2 ? "apps" : "global"))).out);
+    S.selected = new Set(parseList(cur));
+    S.revision = (cur && cur.revision) || "";
+    await loadLabels(S.apps);
+    S.appsLoaded = true;
+    renderApps();
+  });
+}
+
+function appLabel(pkg) { return S.labels[pkg] || pkg; }
+
+function renderApps() {
+  const q = ($("#appSearch").value || "").toLowerCase();
+  const filter = $("#appFilter").value;
+  const scope = Number(S.st && S.st.scope === 2 ? 2 : 1);
+  $("#appsScopeNote").textContent = scope === 2
+    ? "按应用拦截：只有勾选应用的直连流量会进入拦截；系统代查 DNS 可能无法区分来源。"
+    : "全局拦截：默认全部应用生效，勾选的应用会绕过拦截。";
+  $("#appCount").textContent = S.selected.size + " 个已选";
+
+  const rows = S.apps
+    .filter(pkg => {
+      const isUser = S.userSet.has(pkg);
+      if (filter === "user" && !isUser) return false;
+      if (filter === "system" && isUser) return false;
+      const label = appLabel(pkg);
+      return (pkg + " " + label).toLowerCase().includes(q);
+    })
+    .sort((a, b) => Number(S.selected.has(b)) - Number(S.selected.has(a)) || appLabel(a).localeCompare(appLabel(b), "zh-Hans-CN"));
+
+  if (!rows.length) {
+    $("#appList").innerHTML = '<div class="empty">没有匹配的应用</div>';
+    return;
+  }
+  $("#appList").innerHTML = rows.map(pkg => {
+    const selected = S.selected.has(pkg);
+    const sys = !S.userSet.has(pkg);
+    return `<div class="app ${selected ? "selected" : ""}" data-pkg="${escapeAttr(pkg)}">
+      <div class="check">${selected ? "✓" : ""}</div>
+      <div class="info"><b>${escapeHtml(appLabel(pkg))}</b><span>${escapeHtml(pkg)}</span></div>
+      ${sys ? '<span class="badge">系统</span>' : ""}
+    </div>`;
+  }).join("");
+  $$("#appList .app").forEach(el => el.onclick = () => {
+    const pkg = el.dataset.pkg;
+    if (S.selected.has(pkg)) S.selected.delete(pkg); else S.selected.add(pkg);
+    renderApps();
+  });
+}
+
+$("#appSearch").oninput = renderApps;
+$("#appFilter").onchange = renderApps;
+$("#btnReloadApps").onclick = () => { S.appsLoaded = false; loadApps(); };
+$("#btnClearApps").onclick = () => { S.selected.clear(); renderApps(); };
+$("#btnSaveApps").onclick = async () => {
+  if (S.busy) return;
+  if (!S.revision) { toast("名单尚未读取完成"); return; }
+  const scope = Number(S.st && S.st.scope === 2 ? 2 : 1);
+  const list = Array.from(S.selected).sort();
+  const data = "apps-v1\n" + list.join("\n") + (list.length ? "\n" : "");
+  try {
+    await withBusy("保存应用名单…", async () => {
+      const r = await exec(`${BIN} --apps-apply ${scope === 2 ? "apps" : "global"} '${S.revision}' '${b64(data)}'`);
+      const j = lastJson(r.out);
+      if (!j || (j.status !== "applied" && j.status !== "saved")) {
+        throw new Error((j && (j.reason || j.error)) || r.err || "保存失败");
+      }
+      if (j.status === "saved") toast("已保存，但引擎重启失败", 3200);
+      else toast("应用名单已生效");
+    });
+  } catch (e) {
+    toast(e.message || "保存失败", 3200);
+  }
+  await refreshStatus();
+  await loadApps();
+};
+
+/* ---------- 规则 ---------- */
+$$("#page-rules .tabs button").forEach(b => b.onclick = () => {
+  S.ruleKind = b.dataset.rule;
+  $$("#page-rules .tabs button").forEach(x => x.classList.toggle("active", x === b));
+  $("#rulesNote").textContent = S.ruleKind === "black"
+    ? "一行一个域名；支持 0.0.0.0 domain 与 @@domain（例外）。保存后立即热重载。"
+    : "绝对白名单，一行一个域名；优先级最高，保存后立即热重载。";
+  loadRules();
+});
+
+function countRuleLines() {
+  const n = $("#ruleText").value.split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith("#") && !l.trim().startsWith("!")).length;
+  $("#ruleCount").textContent = n + " 行";
+}
+$("#ruleText").oninput = countRuleLines;
+
+async function loadRules() {
+  if (S.busy) return;
+  await withBusy("读取规则…", async () => {
+    const r = await exec(`${BIN} --rules-get ${S.ruleKind}`);
+    const j = lastJson(r.out);
+    $("#ruleText").value = (j && j.content) || "";
+    countRuleLines();
+  });
+}
+$("#btnReloadRules").onclick = loadRules;
+$("#btnSaveRules").onclick = async () => {
+  if (S.busy) return;
+  try {
+    await withBusy("保存规则…", async () => {
+      const r = await exec(`${BIN} --rules-set ${S.ruleKind} '${b64($("#ruleText").value)}'`);
+      const j = lastJson(r.out);
+      if (!j || j.status !== "ok") throw new Error((j && j.error) || r.err || "保存失败");
+    });
+    toast("规则已保存并热重载");
+  } catch (e) {
+    toast(e.message || "保存失败", 3200);
+  }
+  await refreshStatus();
+};
+
+/* ---------- 日志 ---------- */
+$$("#page-logs .tabs button").forEach(b => b.onclick = () => {
+  S.logKind = b.dataset.log;
+  $$("#page-logs .tabs button").forEach(x => x.classList.toggle("active", x === b));
+  loadLog();
+});
+
+async function loadLog() {
+  const paths = {
+    engine: HOME + "/log/nfguard.log",
+    blocked: HOME + "/log/blocked.log",
+    update: HOME + "/log/update.log"
+  };
+  const path = paths[S.logKind] || paths.engine;
+  const r = await exec(`tail -n 200 '${path}' 2>/dev/null`);
+  $("#logBox").textContent = (r.out || "").trim() || "暂无日志";
+  $("#logBox").scrollTop = $("#logBox").scrollHeight;
+}
+$("#btnReloadLog").onclick = loadLog;
+$("#btnClearLog").onclick = async () => {
+  const paths = { engine: HOME + "/log/nfguard.log", blocked: HOME + "/log/blocked.log", update: HOME + "/log/update.log" };
+  await exec(`: > '${paths[S.logKind]}' 2>/dev/null`);
+  $("#logBox").textContent = "暂无日志";
+  toast("已清空");
+};
+
+async function loadHomeBlocked() {
+  const r = await exec(`tail -n 8 '${HOME}/log/blocked.log' 2>/dev/null`);
+  $("#homeBlocked").textContent = (r.out || "").trim() || "暂无拦截记录";
+}
+$("#btnHomeBlocked").onclick = loadHomeBlocked;
+
+/* ---------- 设置 ---------- */
+let cfg = null;
+
+async function loadConfig() {
+  if (S.busy) return;
+  await withBusy("读取配置…", async () => {
+    const r = await exec(BIN + " --config-get");
+    cfg = lastJson(r.out) || {};
+    $("#cfgUrls").value = (cfg.rule_urls || []).join("\n");
+    $("#swAuto").classList.toggle("on", !!cfg.auto_update);
+    const h = Number(cfg.update_hours || 12);
+    const sel = $("#cfgHours");
+    if (!Array.from(sel.options).some(o => Number(o.value) === h)) {
+      const opt = document.createElement("option");
+      opt.value = String(h); opt.textContent = h + " 小时";
+      sel.appendChild(opt);
+    }
+    sel.value = String(h);
+    $("#cfgDns").value = cfg.upstream_dns || "223.5.5.5";
+    $("#swDns").classList.toggle("on", cfg.block_dns !== false);
+    $("#swIpv6").classList.toggle("on", cfg.ipv6 !== false);
+  });
+}
+
+$("#swAuto").onclick = () => { $("#swAuto").classList.toggle("on"); };
+$("#swDns").onclick = () => { $("#swDns").classList.toggle("on"); };
+$("#swIpv6").onclick = () => { $("#swIpv6").classList.toggle("on"); };
+
+$("#btnSaveCfg").onclick = async () => {
+  if (S.busy) return;
+  const urls = $("#cfgUrls").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  try {
+    await withBusy("保存设置…", async () => {
+      const payload = {
+        rule_urls: urls,
+        auto_update: $("#swAuto").classList.contains("on"),
+        update_hours: Number($("#cfgHours").value || 12),
+        upstream_dns: $("#cfgDns").value.trim() || "223.5.5.5",
+        block_dns: $("#swDns").classList.contains("on"),
+        ipv6: $("#swIpv6").classList.contains("on")
+      };
+      const r = await exec(`${BIN} --config-set '${b64(JSON.stringify(payload))}'`);
+      const j = lastJson(r.out);
+      if (!j || j.status !== "ok") throw new Error((j && j.error) || r.err || "保存失败");
+    });
+    toast("设置已保存，引擎已重启");
+  } catch (e) {
+    toast(e.message || "保存失败", 3200);
+  }
+  await refreshStatus();
+};
+
+$("#btnSettingsFromRules").onclick = () => switchPage("settings");
+
+$("#btnDiag").onclick = async () => {
+  try {
+    await withBusy("运行诊断…", async () => {
+      const r = await exec(BIN + " --diagnose");
+      $("#diagBox").textContent = pretty(r.out || r.err);
+    });
+  } catch (e) {
+    $("#diagBox").textContent = String(e);
+  }
+};
+
+/* ---------- 主题 ---------- */
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  const dark = t === "dark";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#04060b" : "#eef3fb");
+  const btn = $("#themeBtn");
+  if (btn) btn.setAttribute("aria-label", dark ? "切换到亮色主题" : "切换到暗色主题");
+  try { localStorage.setItem("nfguard-theme", t); } catch (e) {}
+}
+$("#themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+try {
+  const saved = localStorage.getItem("nfguard-theme");
+  if (saved === "light" || saved === "dark") setTheme(saved);
+} catch (e) {}
+setTheme(document.documentElement.dataset.theme || "dark");
+
+/* ---------- 动态质感 ---------- */
+document.addEventListener("pointerdown", e => {
+  if (reduceMotion) return;
+  const raw = e.target;
+  const t = raw && raw.nodeType === 1 ? raw : (raw && raw.parentElement);
+  const btn = t && t.closest ? t.closest("button") : null;
+  if (!btn || btn.disabled) return;
+  const rect = btn.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height) * 1.9;
+  const span = document.createElement("span");
+  span.className = "ripple";
+  span.style.width = span.style.height = size + "px";
+  span.style.left = (e.clientX - rect.left - size / 2) + "px";
+  span.style.top = (e.clientY - rect.top - size / 2) + "px";
+  btn.appendChild(span);
+  setTimeout(() => span.remove(), 700);
+}, { passive: true });
+
+document.addEventListener("visibilitychange", () => {
+  document.body.classList.toggle("paused", document.hidden);
+});
+
+/* ---------- 工具 ---------- */
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s).replace(/`/g, "&#96;"); }
+
+/* ---------- 启动 ---------- */
+(async function boot() {
+  if (!window.ksu && !window.apatch) {
+    $("#statusText").textContent = "无 Root API";
+    $("#subtitle").textContent = "请从 KernelSU / APatch 的模块 WebUI 打开";
+    return;
+  }
+  await refreshStatus();
+  loadHomeBlocked();
+  setInterval(() => {
+    if (S.busy) return;
+    if (S.page === "home") refreshStatus();
+  }, 5000);
+})();
+</script>
+</body>
+</html>

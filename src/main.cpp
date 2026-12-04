@@ -1,0 +1,887 @@
+#include "apps.h"
+#include "cloud.h"
+#include "common.h"
+#include "config.h"
+#include "engine.h"
+#include "iptables.h"
+#include "net.h"
+#include "nfqueue.h"
+#include "rules.h"
+
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <nlohmann/json.hpp>
+#include <poll.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+
+using json = nlohmann::json;
+using ng::Config;
+
+namespace {
+
+constexpr const char* kVersion = "1.1.0";
+
+std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
+std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
+std::string pid_path() { return ng::path_join(ng::g_home, "run/nfguard.pid"); }
+std::string counts_path() { return ng::path_join(ng::g_home, "cache/counts.json"); }
+
+ng::RulePaths all_rule_paths() {
+    return ng::RulePaths {
+        ng::path_join(ng::g_home, "rules/hosts.txt"),
+        ng::path_join(ng::g_home, "rules/adguard.txt"),
+        ng::path_join(ng::g_home, "rules/custom_black.txt"),
+        ng::path_join(ng::g_home, "rules/custom_white.txt"),
+        ng::path_join(ng::g_home, "rules/cloud_hosts.txt"),
+        ng::path_join(ng::g_home, "rules/cloud_adguard.txt"),
+    };
+}
+
+json read_counts_cache() {
+    std::string raw = ng::read_file(counts_path(), 256u * 1024u);
+    json j = json::parse(raw, nullptr, false);
+    return (j.is_discarded() || !j.is_object()) ? json::object() : j;
+}
+
+void write_counts_cache() {
+    Config cfg = ng::load_config(cfg_path());
+    auto snap = ng::load_rules(all_rule_paths(), cfg.mode);
+    json j;
+    j["mode"] = cfg.mode;
+    j["black"] = snap->black_count();
+    j["white"] = snap->white_count();
+    j["skipped"] = snap->skipped;
+    j["time"] = ng::now_iso();
+    ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
+    ng::write_file_atomic(counts_path(), j.dump(2), 0644);
+}
+
+void print_json(const json& j) { printf("%s\n", j.dump().c_str()); fflush(stdout); }
+
+int read_pid() {
+    std::string s = ng::read_file(pid_path(), 64);
+    if (s.empty()) return 0;
+    return atoi(ng::trim(s).c_str());
+}
+
+bool pid_alive(int pid) {
+    if (pid <= 0 || ::kill(pid, 0) != 0) return false;
+    std::string cmd = ng::read_file("/proc/" + std::to_string(pid) + "/cmdline", 4096);
+    if (!cmd.empty() && cmd.find("nfguard") == std::string::npos) return false;
+    return true;
+}
+
+json load_state() {
+    std::string text = ng::read_file(state_path(), 256 * 1024);
+    if (text.empty()) return json::object();
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return json::object();
+    return j;
+}
+
+json status_json() {
+    json j = load_state();
+    Config cfg = ng::load_config(cfg_path());
+    int pid = read_pid();
+    bool alive = pid_alive(pid);
+    j["mode"] = cfg.mode;
+    j["scope"] = cfg.scope;
+    j["block_quic"] = cfg.block_quic;
+    j["dev_mode"] = cfg.dev;
+    if (!j.contains("rules_black")) j["rules_black"] = 0;
+    if (!j.contains("rules_white")) j["rules_white"] = 0;
+    if (!j.contains("hits")) j["hits"] = 0;
+    if (!j.contains("blocked")) j["blocked"] = 0;
+    j["running"] = alive;
+    j["pid"] = alive ? pid : 0;
+    if (!alive) {
+        j["iptables_active"] = false;
+        if (j.value("runtime", std::string()) != "error") j["runtime"] = "stopped";
+        {
+            json c = read_counts_cache();
+            if (c.value("mode", -1) == cfg.mode) {
+                j["rules_black"] = c.value("black", 0);
+                j["rules_white"] = c.value("white", 0);
+            }
+        }
+        j["last_update"] = ng::last_update_iso(ng::g_home);
+        std::string us = ng::update_status_str(ng::g_home);
+        if (!us.empty()) j["update_status"] = us;
+    }
+    j["version"] = kVersion;
+    return j;
+}
+
+bool ensure_layout() {
+    if (!ng::mkdir_p(ng::g_home, 0755)) return false;
+    if (!ng::mkdir_p(ng::path_join(ng::g_home, "rules"), 0755)) return false;
+    if (!ng::mkdir_p(ng::path_join(ng::g_home, "log"), 0755)) return false;
+    if (!ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755)) return false;
+    if (!ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755)) return false;
+    if (!ng::file_exists(cfg_path())) {
+        if (!ng::write_file(cfg_path(), ng::default_config_json(), 0644)) return false;
+    }
+    ng::install_default_rules(ng::path_join(ng::g_home, "rules"));
+    return true;
+}
+
+std::string exe_path() {
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return {};
+    buf[n] = '\0';
+    return buf;
+}
+
+int do_start(bool quiet);
+
+std::string update_pid_path() { return ng::path_join(ng::g_home, "run/update.pid"); }
+std::string update_busy_path() { return ng::path_join(ng::g_home, "run/update.busy"); }
+std::string update_result_path() { return ng::path_join(ng::g_home, "run/update.result.json"); }
+
+int read_update_pid() {
+    std::string s = ng::read_file(update_pid_path(), 64);
+    return s.empty() ? 0 : atoi(ng::trim(s).c_str());
+}
+
+int do_update_bg() {
+    if (!ensure_layout()) {
+        print_json({{"status", "error"}, {"error", "无法创建数据目录"}});
+        return 2;
+    }
+    int existing = read_update_pid();
+    if (ng::file_exists(update_busy_path()) && pid_alive(existing)) {
+        print_json({{"status", "busy"}, {"pid", existing}});
+        return 0;
+    }
+    ::unlink(update_result_path().c_str());
+    ::unlink(update_pid_path().c_str());
+    ng::write_file(update_busy_path(), std::to_string(ng::now_ms()) + "\n", 0644);
+
+    pid_t child = fork();
+    if (child < 0) {
+        ::unlink(update_busy_path().c_str());
+        print_json({{"status", "error"}, {"error", "fork 失败"}});
+        return 2;
+    }
+    if (child == 0) {
+        setsid();
+        ng::write_file(update_pid_path(), std::to_string(getpid()) + "\n", 0644);
+        int logfd = ::open(ng::path_join(ng::g_home, "log/update.log").c_str(),
+                           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > STDERR_FILENO) ::close(logfd);
+        }
+        int nullfd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nullfd >= 0) {
+            dup2(nullfd, STDIN_FILENO);
+            if (nullfd > STDIN_FILENO) ::close(nullfd);
+        }
+        Config cfg = ng::load_config(cfg_path());
+        auto progress = [](const std::string& line) {
+            printf("%s %s\n", ng::now_iso().c_str(), line.c_str());
+            fflush(stdout);
+        };
+        ng::UpdateOutcome r = ng::sync_rules(cfg, ng::g_home, progress);
+        if (r.ok) {
+            int engine_pid = read_pid();
+            if (pid_alive(engine_pid)) ::kill(engine_pid, SIGHUP);
+        }
+        json j;
+        j["status"] = r.ok ? "ok" : "error";
+        j["ok"] = r.ok;
+        j["sources"] = r.sources;
+        j["ok_sources"] = r.ok_sources;
+        j["changed"] = r.changed;
+        j["lines"] = r.lines;
+        j["bytes"] = r.bytes;
+        j["error"] = r.error;
+        j["last_update"] = ng::last_update_iso(ng::g_home);
+        j["finished_at"] = ng::now_iso();
+        ng::write_file_atomic(update_result_path(), j.dump(2) + "\n", 0644);
+        if (r.ok) write_counts_cache();
+        ::unlink(update_pid_path().c_str());
+        ::unlink(update_busy_path().c_str());
+        _exit(r.ok ? 0 : 1);
+    }
+    print_json({{"status", "started"}, {"pid", static_cast<int>(child)}});
+    return 0;
+}
+
+int do_update_status() {
+    json j = json::object();
+    bool has_result = false;
+    std::string raw = ng::read_file(update_result_path(), 1024u * 1024u);
+    if (!raw.empty()) {
+        json parsed = json::parse(raw, nullptr, false);
+        if (!parsed.is_discarded() && parsed.is_object()) {
+            j = parsed;
+            has_result = true;
+        }
+    }
+    int pid = read_update_pid();
+    bool alive = pid_alive(pid);
+    bool busy = alive || ng::file_exists(update_busy_path());
+    if (busy && !alive && !has_result) {
+        struct stat st {};
+        if (::stat(update_busy_path().c_str(), &st) == 0 &&
+            time(nullptr) - st.st_mtime > 60) {
+            ::unlink(update_busy_path().c_str());
+            busy = false;
+        }
+    }
+    j["busy"] = busy;
+    j["pid"] = busy ? pid : 0;
+    j["last_update"] = ng::last_update_iso(ng::g_home);
+    if (!j.contains("ok")) j["ok"] = false;
+    if (!j.contains("status")) j["status"] = busy ? "running" : (has_result ? "done" : "idle");
+    print_json(j);
+    return 0;
+}
+
+int do_stop(bool quiet) {
+    ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755);
+    int pid = read_pid();
+    if (pid_alive(pid)) {
+        ::kill(pid, SIGTERM);
+        for (int i = 0; i < 80; ++i) {
+            if (!pid_alive(pid)) break;
+            usleep(100 * 1000);
+        }
+        if (pid_alive(pid)) {
+            ::kill(pid, SIGKILL);
+            usleep(200 * 1000);
+        }
+    }
+    ng::Firewall fw;
+    fw.remove();
+    ::unlink(pid_path().c_str());
+    json st = load_state();
+    st["running"] = false;
+    st["iptables_active"] = false;
+    st["runtime"] = "stopped";
+    st["pid"] = 0;
+    ng::write_file_atomic(state_path(), st.dump(2) + "\n", 0644);
+    if (!quiet) print_json({{"status", "stopped"}, {"ok", true}});
+    return 0;
+}
+
+int do_start(bool quiet) {
+    int pid = read_pid();
+    if (pid_alive(pid)) {
+        if (!quiet) print_json(status_json());
+        return 0;
+    }
+    if (!ensure_layout()) {
+        if (!quiet) print_json({{"status", "error"}, {"error", "无法创建数据目录"}});
+        return 2;
+    }
+
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        if (!quiet) print_json({{"status", "error"}, {"error", "pipe 失败"}});
+        return 2;
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        ::close(pfd[0]);
+        ::close(pfd[1]);
+        if (!quiet) print_json({{"status", "error"}, {"error", "fork 失败"}});
+        return 2;
+    }
+    if (child == 0) {
+        ::close(pfd[0]);
+        setsid();
+        int logfd = ::open(ng::log_path().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > STDERR_FILENO) ::close(logfd);
+        }
+        int nullfd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nullfd >= 0) {
+            dup2(nullfd, STDIN_FILENO);
+            if (nullfd > STDIN_FILENO) ::close(nullfd);
+        }
+        Config cfg = ng::load_config(cfg_path());
+        ng::Engine engine(cfg, ng::g_home, pfd[1]);
+        _exit(engine.run());
+    }
+
+    ::close(pfd[1]);
+    struct pollfd pfd_s {pfd[0], POLLIN, 0};
+    int pr = poll(&pfd_s, 1, 20000);
+    char c = 0;
+    ssize_t n = 0;
+    if (pr > 0) n = ::read(pfd[0], &c, 1);
+    ::close(pfd[0]);
+
+    if (n == 1 && c == 'R') {
+        if (!quiet) {
+            json st = status_json();
+            st["status"] = "started";
+            print_json(st);
+        }
+        return 0;
+    }
+    int status = 0;
+    waitpid(child, &status, WNOHANG);
+    if (!quiet) {
+        json e = {{"status", "error"}, {"error", "引擎启动失败，请查看日志"}};
+        e["log"] = ng::log_path();
+        print_json(e);
+    }
+    return 3;
+}
+
+std::string list_revision(const std::vector<std::string>& pkgs) {
+    return ng::revision_hash(ng::join(pkgs, "\n"));
+}
+
+json apps_list(const std::string& scope) {
+    Config cfg = ng::load_config(cfg_path());
+    std::vector<std::string> pkgs;
+    json out;
+    if (scope == "global") {
+        pkgs = cfg.allow_apps;
+    } else if (scope == "apps") {
+        pkgs = cfg.block_apps;
+    } else {
+        std::string err;
+        auto all = ng::list_installed_apps(&err);
+        for (const auto& a : all) {
+            if (scope == "user" && a.system) continue;
+            pkgs.push_back(a.pkg);
+        }
+        if (pkgs.empty() && !err.empty()) {
+            out["status"] = "failed";
+            out["reason"] = "package_query";
+            out["error"] = err;
+            return out;
+        }
+    }
+    std::sort(pkgs.begin(), pkgs.end());
+    pkgs.erase(std::unique(pkgs.begin(), pkgs.end()), pkgs.end());
+    out["status"] = "listed";
+    out["scope"] = scope;
+    out["packages"] = pkgs;
+    out["revision"] = list_revision(pkgs);
+    return out;
+}
+
+bool valid_pkg(const std::string& s) {
+    if (s.empty() || s.size() > 255) return false;
+    bool dot = false;
+    for (char c : s) {
+        if (c == '.') { dot = true; continue; }
+        if (!(isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    }
+    return dot;
+}
+
+int apps_apply(const std::string& scope, const std::string& revision, const std::string& b64) {
+    Config cfg = ng::load_config(cfg_path());
+    std::vector<std::string>& target = (scope == "apps") ? cfg.block_apps : cfg.allow_apps;
+    std::string current = list_revision(target);
+    if (!revision.empty() && revision != current) {
+        print_json({{"status", "failed"}, {"reason", "list_changed"}});
+        return 1;
+    }
+    std::string data = ng::base64_decode(b64);
+    std::vector<std::string> pkgs;
+    for (auto& line : ng::split_lines(data)) {
+        if (line.empty()) continue;
+        if (line.rfind("apps-v1", 0) == 0) continue;
+        if (!valid_pkg(line)) {
+            print_json({{"status", "failed"}, {"reason", "invalid_package"}, {"package", line}});
+            return 1;
+        }
+        pkgs.push_back(line);
+    }
+    std::sort(pkgs.begin(), pkgs.end());
+    pkgs.erase(std::unique(pkgs.begin(), pkgs.end()), pkgs.end());
+    target = pkgs;
+    if (!ng::save_config(cfg, cfg_path())) {
+        print_json({{"status", "failed"}, {"reason", "config_write"}});
+        return 1;
+    }
+    bool was_running = pid_alive(read_pid());
+    if (was_running) {
+        do_stop(true);
+        int rc = do_start(true);
+        if (rc != 0) {
+            print_json({{"status", "saved"}, {"scope", scope},
+                        {"revision", list_revision(target)}, {"warning", "restart_failed"}});
+            return 0;
+        }
+    }
+    print_json({{"status", "applied"}, {"scope", scope}, {"revision", list_revision(target)}});
+    return 0;
+}
+
+void print_usage() {
+    printf(
+        "NFGuard %s\n"
+        "用法:\n"
+        "  nfguard --install\n"
+        "  nfguard --start | --stop | --restart\n"
+        "  nfguard --run                 # 前台运行，便于调试\n"
+        "  nfguard --status\n"
+        "  nfguard --reload              # 重新加载规则\n"
+        "  nfguard --mode 1|2            # 1=Hosts 2=Hosts+AdGuard\n"
+        "  nfguard --scope global|apps\n"
+        "  nfguard --quic on|off\n"
+        "  nfguard --dev on|off\n"
+        "  nfguard --apps-list global|apps|installed|user\n"
+        "  nfguard --apps-apply global|apps <revision> <base64>\n"
+        "  nfguard --check\n"
+        "  nfguard --version\n",
+        kVersion);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const char* env_home = getenv("NFGUARD_HOME");
+    ng::g_home = env_home && *env_home ? env_home : "/data/adb/nfguard";
+    // Android 的 /system 只读，iptables 默认锁文件 /system/etc/xtables.lock 无法创建。
+    // 把锁文件改到可写数据目录，否则 -w 会直接失败。
+    {
+        std::string lock = ng::path_join(ng::g_home, "run/xtables.lock");
+        setenv("XTABLES_LOCKFILE", lock.c_str(), 1);
+    }
+
+    if (argc < 2) {
+        print_usage();
+        return 1;
+    }
+    std::string cmd = argv[1];
+
+    if (cmd == "--version" || cmd == "-v") {
+        printf("%s\n", kVersion);
+        return 0;
+    }
+    if (cmd == "--help" || cmd == "-h") {
+        print_usage();
+        return 0;
+    }
+    if (cmd == "--install") {
+        bool ok = ensure_layout();
+        std::string exe = exe_path();
+        if (!exe.empty()) ::chmod(exe.c_str(), 0755);
+        // 从模块目录补充默认规则
+        std::string mod_root = ng::dirname_of(ng::dirname_of(exe));
+        std::string src = ng::path_join(mod_root, "rules/hosts.txt");
+        std::string dst = ng::path_join(ng::g_home, "rules/hosts.txt");
+        if (ng::file_exists(src) && !ng::file_exists(dst)) {
+            ng::write_file(dst, ng::read_file(src, 8u * 1024u * 1024u), 0644);
+        }
+        std::string ca_src = ng::path_join(mod_root, "etc/cacert.pem");
+        std::string ca_dst = ng::path_join(ng::g_home, "cacert.pem");
+        if (ng::file_exists(ca_src) && !ng::file_exists(ca_dst)) {
+            ng::write_file(ca_dst, ng::read_file(ca_src, 4u * 1024u * 1024u), 0644);
+        }
+        if (ok) write_counts_cache();
+        print_json({{"status", ok ? "installed" : "error"}, {"home", ng::g_home}});
+        return ok ? 0 : 2;
+    }
+    if (cmd == "--start") return do_start(false);
+    if (cmd == "--stop") return do_stop(false);
+    if (cmd == "--restart") {
+        do_stop(true);
+        return do_start(false);
+    }
+    if (cmd == "--run") {
+        ng::g_foreground = true;
+        if (!ensure_layout()) {
+            ng::log_error("无法创建数据目录");
+            return 2;
+        }
+        Config cfg = ng::load_config(cfg_path());
+        ng::Engine engine(cfg, ng::g_home);
+        return engine.run();
+    }
+    if (cmd == "--status" || cmd == "--status-fast") {
+        json st = status_json();
+        if (!st.contains("last_update") || st["last_update"].get<std::string>().empty())
+            st["last_update"] = ng::last_update_iso(ng::g_home);
+        print_json(st);
+        return 0;
+    }
+    if (cmd == "--reload") {
+        int pid = read_pid();
+        if (!pid_alive(pid)) {
+            print_json({{"status", "error"}, {"error", "not running"}});
+            return 1;
+        }
+        ::kill(pid, SIGHUP);
+        print_json({{"status", "reloading"}});
+        return 0;
+    }
+    if (cmd == "--update-bg") return do_update_bg();
+    if (cmd == "--update-status") return do_update_status();
+    if (cmd == "--update") {
+        Config cfg = ng::load_config(cfg_path());
+        std::string ulog;
+        auto progress = [&](const std::string& line) {
+            std::string l = ng::now_iso() + " " + line + "\n";
+            ulog += l;
+            printf("%s", l.c_str());
+            fflush(stdout);
+        };
+        ng::UpdateOutcome r = ng::sync_rules(cfg, ng::g_home, progress);
+        bool was_running = pid_alive(read_pid());
+        if (r.ok && was_running) ::kill(read_pid(), SIGHUP);
+        json j;
+        j["status"] = !r.ok ? "error" : (r.error.empty() ? "ok" : "partial");
+        j["ok"] = r.ok;
+        j["sources"] = r.sources;
+        j["ok_sources"] = r.ok_sources;
+        j["changed"] = r.changed;
+        j["lines"] = r.lines;
+        j["bytes"] = r.bytes;
+        j["error"] = r.error;
+        j["last_update"] = ng::last_update_iso(ng::g_home);
+        std::string js = j.dump();
+        ulog += js + "\n";
+        ng::mkdir_p(ng::path_join(ng::g_home, "log"), 0755);
+        ng::write_file_atomic(ng::path_join(ng::g_home, "log/update.log"), ulog, 0644);
+        if (r.ok) write_counts_cache();
+        print_json(j);
+        return r.ok ? 0 : 1;
+    }
+    if (cmd == "--config-get") {
+        Config cfg = ng::load_config(cfg_path());
+        json j = json::parse(ng::config_json(cfg), nullptr, false);
+        if (j.is_discarded()) j = json::object();
+        print_json(j);
+        return 0;
+    }
+    if (cmd == "--config-set") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少 base64 配置"}});
+            return 1;
+        }
+        std::string data = ng::base64_decode(argv[2]);
+        json in = json::parse(data, nullptr, false);
+        if (in.is_discarded() || !in.is_object()) {
+            print_json({{"status", "error"}, {"error", "配置不是合法 JSON"}});
+            return 1;
+        }
+        Config cfg = ng::load_config(cfg_path());
+        if (in.contains("mode")) {
+            int v = in.value("mode", cfg.mode);
+            if (v == 1 || v == 2) cfg.mode = v;
+        }
+        if (in.contains("scope")) {
+            int v = in.value("scope", cfg.scope);
+            if (v == 1 || v == 2) cfg.scope = v;
+        }
+        if (in.contains("block_quic")) cfg.block_quic = in.value("block_quic", cfg.block_quic);
+        if (in.contains("block_dns")) cfg.block_dns = in.value("block_dns", cfg.block_dns);
+        if (in.contains("dev")) cfg.dev = in.value("dev", cfg.dev);
+        if (in.contains("ipv6")) cfg.ipv6 = in.value("ipv6", cfg.ipv6);
+        if (in.contains("queue_maxlen"))
+            cfg.queue_maxlen = std::max(64, std::min(65535, in.value("queue_maxlen", cfg.queue_maxlen)));
+        if (in.contains("queue_base"))
+            cfg.queue_base = std::max(0, std::min(60000, in.value("queue_base", cfg.queue_base)));
+        if (in.contains("upstream_dns") && in["upstream_dns"].is_string())
+            cfg.upstream_dns = ng::trim(in["upstream_dns"].get<std::string>());
+        if (in.contains("auto_update")) cfg.auto_update = in.value("auto_update", cfg.auto_update);
+        if (in.contains("update_hours"))
+            cfg.update_hours = std::max(1, std::min(168, in.value("update_hours", cfg.update_hours)));
+        if (in.contains("rule_urls") && in["rule_urls"].is_array()) {
+            std::vector<std::string> urls;
+            for (const auto& v : in["rule_urls"]) {
+                if (!v.is_string()) continue;
+                std::string u = ng::trim(v.get<std::string>());
+                if (u.rfind("https://", 0) != 0 && u.rfind("http://", 0) != 0) continue;
+                if (u.size() > 2048) continue;
+                if (urls.size() < 16) urls.push_back(u);
+            }
+            cfg.rule_urls = urls;
+        }
+        if (!ng::save_config(cfg, cfg_path())) {
+            print_json({{"status", "error"}, {"error", "写入配置失败"}});
+            return 1;
+        }
+        bool was = pid_alive(read_pid());
+        if (was) {
+            do_stop(true);
+            do_start(true);
+        }
+        write_counts_cache();
+        json st = status_json();
+        st["status"] = "ok";
+        print_json(st);
+        return 0;
+    }
+    if (cmd == "--rules-get") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少 black/white"}});
+            return 1;
+        }
+        std::string kind = argv[2];
+        std::string path = kind == "white" ? ng::path_join(ng::g_home, "rules/custom_white.txt")
+                                           : ng::path_join(ng::g_home, "rules/custom_black.txt");
+        print_json({{"status", "ok"}, {"kind", kind}, {"content", ng::read_file(path, 4u * 1024u * 1024u)}});
+        return 0;
+    }
+    if (cmd == "--rules-set") {
+        if (argc < 4) {
+            print_json({{"status", "error"}, {"error", "参数不足"}});
+            return 1;
+        }
+        std::string kind = argv[2];
+        std::string data = ng::base64_decode(argv[3]);
+        if (data.size() > 4u * 1024u * 1024u) {
+            print_json({{"status", "error"}, {"error", "规则文件太大"}});
+            return 1;
+        }
+        if (data.find('\0') != std::string::npos) {
+            print_json({{"status", "error"}, {"error", "规则包含非法字符"}});
+            return 1;
+        }
+        if (!data.empty() && data.back() != '\n') data.push_back('\n');
+        std::string path = kind == "white" ? ng::path_join(ng::g_home, "rules/custom_white.txt")
+                                           : ng::path_join(ng::g_home, "rules/custom_black.txt");
+        if (!ng::write_file_atomic(path, data, 0644)) {
+            print_json({{"status", "error"}, {"error", "写入失败"}});
+            return 1;
+        }
+        int pid = read_pid();
+        if (pid_alive(pid)) ::kill(pid, SIGHUP);
+        write_counts_cache();
+        print_json({{"status", "ok"}, {"kind", kind}});
+        return 0;
+    }
+    if (cmd == "--fetch") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少 URL"}});
+            return 1;
+        }
+        Config cfg = ng::load_config(cfg_path());
+        ng::FetchOptions opt;
+        opt.dns_server = cfg.upstream_dns;
+        ng::FetchResult r = ng::http_get(argv[2], opt);
+        json j;
+        j["status"] = !r.ok ? "error" : (r.error.empty() ? "ok" : "partial");
+        j["http_status"] = r.http_status;
+        j["bytes"] = r.body.size();
+        j["error"] = r.error;
+        j["final_url"] = r.final_url;
+        j["head"] = r.body.substr(0, std::min<size_t>(r.body.size(), 300));
+        print_json(j);
+        return r.ok ? 0 : 1;
+    }
+    if (cmd == "--diagnose" || cmd == "--selftest") {
+        ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755);
+        json d;
+        d["version"] = kVersion;
+        d["uid"] = static_cast<int>(geteuid());
+        struct utsname u {};
+        if (uname(&u) == 0) {
+            d["kernel"] = std::string(u.release) + " " + u.machine;
+        }
+        std::string ipt = ng::file_exists("/system/bin/iptables") ? "/system/bin/iptables" : "iptables";
+        ng::ProcResult r = ng::run({ipt, "-w", "5", "-L", "-n"}, "", 10000);
+        d["iptables_ok"] = (r.code == 0);
+        if (r.code != 0) d["iptables_error"] = ng::trim(r.err).substr(0, 300);
+        std::string ipt6 = ng::file_exists("/system/bin/ip6tables") ? "/system/bin/ip6tables" : "ip6tables";
+        ng::ProcResult r6 = ng::run({ipt6, "-w", "5", "-L", "-n"}, "", 10000);
+        d["ip6tables_ok"] = (r6.code == 0);
+        bool running = pid_alive(read_pid());
+        d["running"] = running;
+        if (running) {
+            d["note"] = "引擎运行中，停止后再诊断 NFQUEUE 队列";
+            d["nfqueue0"] = nullptr;
+            d["nfqueue1"] = nullptr;
+            d["nfqueue_uid"] = nullptr;
+        } else {
+            Config cfg0 = ng::load_config(cfg_path());
+            int base = cfg0.queue_base;
+            d["queue_base"] = base;
+            ng::NfQueue q;
+            bool q0 = q.open(static_cast<uint16_t>(base), 1024, false);
+            d["nfqueue0"] = q0;
+            if (!q0) d["nfqueue0_error"] = q.last_error();
+            q.close();
+            bool q1 = q.open(static_cast<uint16_t>(base + 1), 1024, false);
+            d["nfqueue1"] = q1;
+            if (!q1) d["nfqueue1_error"] = q.last_error();
+            q.close();
+            bool q1u = q.open(static_cast<uint16_t>(base + 1), 1024, true);
+            d["nfqueue_uid"] = q1u && q.uid_gid_supported();
+            if (!q1u) d["nfqueue_uid_error"] = q.last_error();
+            q.close();
+        }
+        Config cfg = ng::load_config(cfg_path());
+        d["mode"] = cfg.mode;
+        d["scope"] = cfg.scope;
+        d["home"] = ng::g_home;
+        d["yhosts_installed"] = ng::dir_exists("/data/adb/modules/YH_hosts");
+        {
+            ng::ProcResult ps = ng::run({"/system/bin/ps", "-A", "-o", "PID,NAME"}, "", 5000);
+            std::string hits;
+            for (const auto& line : ng::split_lines(ps.out)) {
+                if (line.find("nfguard") != std::string::npos ||
+                    line.find("YH_hosts") != std::string::npos) {
+                    if (!hits.empty()) hits += " | ";
+                    hits += ng::trim(line);
+                }
+            }
+            d["processes"] = hits;
+        }
+        {
+            std::string ipt = ng::file_exists("/system/bin/iptables") ? "/system/bin/iptables" : "iptables";
+            ng::ProcResult fw = ng::run({ipt, "-w", "5", "-S"}, "", 5000);
+            int n = 0;
+            size_t pos = 0;
+            while ((pos = fw.out.find("NFQUEUE", pos)) != std::string::npos) {
+                ++n;
+                pos += 7;
+            }
+            d["nfqueue_rules"] = n;
+            d["yhosts_chain"] = fw.out.find("YH_HOSTS_OUT") != std::string::npos;
+            ng::ProcResult fwm = ng::run({ipt, "-w", "5", "-t", "mangle", "-S"}, "", 5000);
+            d["mangle_yhosts_chain"] = fwm.out.find("YH_HOSTS_OUT") != std::string::npos;
+        }
+        if ((d.contains("nfqueue0") && !d["nfqueue0"].is_null() && !d["nfqueue0"].get<bool>()) ||
+            (d.contains("nfqueue1") && !d["nfqueue1"].is_null() && !d["nfqueue1"].get<bool>())) {
+            std::string err;
+            if (d.contains("nfqueue0_error") && d["nfqueue0_error"].is_string())
+                err = d["nfqueue0_error"].get<std::string>();
+            if (err.find("EBUSY") != std::string::npos ||
+                err.find("busy") != std::string::npos || err.find("占用") != std::string::npos)
+                d["hint"] = "队列被占用：先停用/卸载 YH Hosts 或其他 NFQUEUE 模块，重启后再试。";
+            else if (err.find("Permission") != std::string::npos ||
+                     err.find("permission") != std::string::npos ||
+                     err.find("Operation not permitted") != std::string::npos)
+                d["hint"] = "权限被拒：Root 域可能缺少 CAP_NET_ADMIN 或被 SELinux 拦截 netlink_netfilter_socket。";
+            else if (err.find("Protocol") != std::string::npos ||
+                     err.find("No such") != std::string::npos ||
+                     err.find("not supported") != std::string::npos)
+                d["hint"] = "内核不支持 NFQUEUE（nfnetlink_queue / xt_NFQUEUE），当前内核无法使用这个方案。";
+            else
+                d["hint"] = "队列绑定失败，请查看 nfqueue0_error / nfqueue1_error 和运行日志。";
+        }
+        print_json(d);
+        bool ok = d["iptables_ok"].get<bool>();
+        if (!d["nfqueue0"].is_null()) ok = ok && d["nfqueue0"].get<bool>();
+        return ok ? 0 : 1;
+    }
+    if (cmd == "--match") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少域名"}});
+            return 1;
+        }
+        Config cfg = ng::load_config(cfg_path());
+        ng::RulePaths paths {
+            ng::path_join(ng::g_home, "rules/hosts.txt"),
+            ng::path_join(ng::g_home, "rules/adguard.txt"),
+            ng::path_join(ng::g_home, "rules/custom_black.txt"),
+            ng::path_join(ng::g_home, "rules/custom_white.txt"),
+            ng::path_join(ng::g_home, "rules/cloud_hosts.txt"),
+            ng::path_join(ng::g_home, "rules/cloud_adguard.txt"),
+        };
+        auto snap = ng::load_rules(paths, cfg.mode);
+        std::string d;
+        bool valid = ng::normalize_domain(argv[2], d);
+        auto v = valid ? snap->evaluate(d) : ng::RuleVerdict::None;
+        const char* name = v == ng::RuleVerdict::Block ? "block"
+                          : v == ng::RuleVerdict::Allow ? "allow" : "none";
+        print_json({{"status", "ok"}, {"domain", d}, {"verdict", name},
+                    {"mode", cfg.mode}, {"black", snap->black_count()},
+                    {"white", snap->white_count()}});
+        return 0;
+    }
+    if (cmd == "--check") {
+        Config cfg = ng::load_config(cfg_path());
+        ng::RulePaths paths {
+            ng::path_join(ng::g_home, "rules/hosts.txt"),
+            ng::path_join(ng::g_home, "rules/adguard.txt"),
+            ng::path_join(ng::g_home, "rules/custom_black.txt"),
+            ng::path_join(ng::g_home, "rules/custom_white.txt"),
+            ng::path_join(ng::g_home, "rules/cloud_hosts.txt"),
+            ng::path_join(ng::g_home, "rules/cloud_adguard.txt"),
+        };
+        auto snap = ng::load_rules(paths, cfg.mode);
+        write_counts_cache();
+        print_json({{"status", "ok"},
+                    {"mode", cfg.mode},
+                    {"black", snap->black_count()},
+                    {"white", snap->white_count()},
+                    {"skipped", snap->skipped},
+                    {"files", snap->files_loaded}});
+        return 0;
+    }
+    if (cmd == "--mode" || cmd == "--quic" || cmd == "--dev" || cmd == "--scope") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少参数"}});
+            return 1;
+        }
+        Config cfg = ng::load_config(cfg_path());
+        std::string v = argv[2];
+        if (cmd == "--mode") {
+            if (v != "1" && v != "2") {
+                print_json({{"status", "error"}, {"error", "mode 必须是 1 或 2"}});
+                return 1;
+            }
+            cfg.mode = v == "1" ? 1 : 2;
+        } else if (cmd == "--quic") {
+            cfg.block_quic = (v == "on" || v == "1" || v == "true");
+        } else if (cmd == "--dev") {
+            cfg.dev = (v == "on" || v == "1" || v == "true");
+        } else {
+            if (v == "global" || v == "1") cfg.scope = 1;
+            else if (v == "apps" || v == "2") cfg.scope = 2;
+            else {
+                print_json({{"status", "error"}, {"error", "scope 必须是 global 或 apps"}});
+                return 1;
+            }
+        }
+        if (!ng::save_config(cfg, cfg_path())) {
+            print_json({{"status", "error"}, {"error", "写入配置失败"}});
+            return 1;
+        }
+        bool was = pid_alive(read_pid());
+        if (was) {
+            do_stop(true);
+            do_start(true);
+        }
+        write_counts_cache();
+        json st = status_json();
+        st["status"] = "ok";
+        print_json(st);
+        return 0;
+    }
+    if (cmd == "--apps-list") {
+        if (argc < 3) {
+            print_json({{"status", "error"}, {"error", "缺少 scope"}});
+            return 1;
+        }
+        print_json(apps_list(argv[2]));
+        return 0;
+    }
+    if (cmd == "--apps-apply") {
+        if (argc < 5) {
+            print_json({{"status", "error"}, {"error", "参数不足"}});
+            return 1;
+        }
+        return apps_apply(argv[2], argv[3], argv[4]);
+    }
+
+    print_usage();
+    return 1;
+}

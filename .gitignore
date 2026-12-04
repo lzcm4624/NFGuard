@@ -1,0 +1,13 @@
+# 构建产物
+build/
+out/
+*.zip
+
+# 本地测试数据（可能包含规则源、应用名单和日志）
+testhome/
+*.log
+*.pid
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db

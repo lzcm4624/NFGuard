@@ -1,0 +1,24 @@
+#!/sbin/sh
+
+umask 022
+
+OUTFD=$2
+ZIPFILE=$3
+
+ui_print() { echo "$1"; }
+
+mount /data 2>/dev/null
+
+if [ ! -f /data/adb/magisk/util_functions.sh ]; then
+    ui_print "需要 Magisk 20.4+（KernelSU/APatch 请直接安装模块）"
+    exit 1
+fi
+
+. /data/adb/magisk/util_functions.sh
+[ "${MAGISK_VER_CODE:-0}" -lt 20400 ] && {
+    ui_print "请升级到 Magisk 20.4+"
+    exit 1
+}
+
+install_module
+exit 0

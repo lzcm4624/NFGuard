@@ -1,0 +1,136 @@
+# NFGuard v1.1.0 真机验证说明
+
+这是正式版的真机验证说明，重点确认：
+
+1. 静态编译的二进制能否在你的 vivo X100s / KernelSU 下执行；
+2. 内核是否支持 `NFQUEUE`（`nfqueue0` / `nfqueue1` 能否绑定）；
+3. iptables 规则能否正常挂载、启动和停止。
+
+云端规则、按应用、规则编辑、日志和统计都已集成到 WebUI。
+
+---
+
+## 一、安装前（建议先做）
+
+为了避免开机自动启动影响日常使用，先创建安全开关：
+
+```sh
+su -c 'mkdir -p /data/adb/nfguard && touch /data/adb/nfguard/disable'
+```
+
+有这个文件时，`service.sh` 开机不会自动启动；验证完成后删掉即可恢复自启。
+
+建议同时备份 boot 分区（KernelSU 里可备份），以防万一。
+
+---
+
+## 二、安装
+
+KernelSU → 模块 → 从本地安装 → 选择 `NFGuard-v1.1.0.zip` → 安装完成。
+
+如果已经创建了 `disable`，重启不会自动启动；也可以先不重启，直接做下面的诊断。
+
+---
+
+## 三、诊断（最关键）
+
+Termux 或任意 root 终端：
+
+```sh
+su -c '/data/adb/modules/nfguard/bin/nfguard --diagnose'
+```
+
+期望看到：
+
+```json
+{
+  "iptables_ok": true,
+  "ip6tables_ok": true,
+  "nfqueue0": true,
+  "nfqueue1": true
+}
+```
+
+- `nfqueue0/1` 为 `false`：内核没有 `NFQUEUE`，或 SELinux 拦了 netlink；这个方案需要换实现。
+- `iptables_ok` 为 `false`：看 `iptables_error`，常见是内核缺 `xt_NFQUEUE` / `xt_string`。
+- 直接报 `Permission denied` / `exec format error`：静态二进制或 SELinux 问题，把完整输出发我。
+
+也可以打开 KernelSU 的模块 WebUI，点「诊断」查看同样的 JSON。
+
+---
+
+## 四、手动启动与验证
+
+```sh
+su -c '/data/adb/modules/nfguard/bin/nfguard --start'
+su -c '/data/adb/modules/nfguard/bin/nfguard --status'
+```
+
+`status` 里应为：
+
+```json
+{"running":true,"iptables_active":true,"runtime":"running", ...}
+```
+
+然后测试拦截（默认规则里有 `doubleclick.net`）：
+
+```sh
+nslookup doubleclick.net
+curl -I --max-time 5 https://doubleclick.net
+```
+
+- `nslookup` 应返回 NXDOMAIN 或解析失败；
+- `curl` 应超时/连接失败；
+- 普通网站应正常打开。
+
+停止：
+
+```sh
+su -c '/data/adb/modules/nfguard/bin/nfguard --stop'
+```
+
+停止后 `nslookup doubleclick.net` 应恢复正常。
+
+---
+
+## 五、WebUI
+
+KernelSU → 模块 → NFGuard → 打开 WebUI。
+
+可以：启动 / 停止 / 重载规则 / 切换规则强度 / 切换全局或按应用 / 开关 QUIC / 查看日志 / 诊断。
+
+当前版本 WebUI 还没有应用名单和规则编辑器，下一版补。
+
+---
+
+## 六、如果出问题
+
+把下面三样发我：
+
+1. `--diagnose` 的完整输出；
+2. `--status` 的输出；
+3. 日志最后 50 行：
+
+```sh
+su -c 'tail -n 50 /data/adb/nfguard/log/nfguard.log'
+```
+
+如果启动后网络异常，先执行：
+
+```sh
+su -c '/data/adb/modules/nfguard/bin/nfguard --stop'
+```
+
+仍然异常就重启手机（iptables 规则不会持久化）。
+
+---
+
+## 七、验证通过后
+
+删除安全开关，恢复开机自启：
+
+```sh
+su -c 'rm -f /data/adb/nfguard/disable'
+```
+
+然后继续做：云端 GZ 规则同步、按应用名单 UI、规则编辑器、统计和更完整的 WebUI。
