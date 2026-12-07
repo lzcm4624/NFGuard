@@ -16,7 +16,9 @@ cp "$ROOT/module/module.prop" "$STAGE/"
 cp "$ROOT/README.md" "$STAGE/README.md"
 cp "$ROOT/TESTING.md" "$STAGE/TESTING.md"
 cp "$ROOT/CHANGELOG.md" "$STAGE/CHANGELOG.md"
+if [ -f "$ROOT/LICENSE" ]; then cp "$ROOT/LICENSE" "$STAGE/LICENSE"; fi
 chmod 644 "$STAGE/module.prop" "$STAGE/README.md" "$STAGE/TESTING.md" "$STAGE/CHANGELOG.md"
+if [ -f "$STAGE/LICENSE" ]; then chmod 644 "$STAGE/LICENSE"; fi
 cp "$ROOT/module/customize.sh" "$STAGE/"
 cp "$ROOT/module/service.sh" "$STAGE/"
 cp "$ROOT/module/uninstall.sh" "$STAGE/"
