@@ -27,7 +27,7 @@ std::atomic<bool> g_reload {false};
 
 namespace {
 
-constexpr const char* kVersion = "1.2.0";
+constexpr const char* kVersion = "1.2.1";
 
 #ifndef IPV6_FREEBIND
 #define IPV6_FREEBIND 78

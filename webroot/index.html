@@ -186,6 +186,13 @@ html[data-theme=light] .app.selected{background:linear-gradient(90deg,rgba(37,99
 .app .info span{display:block;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{font-size:9.5px;padding:2px 7px;border-radius:99px;background:rgba(255,255,255,.06);color:var(--muted);flex:none;border:1px solid var(--glass-border)}
 .badge.good{color:var(--ok);background:rgba(52,211,153,.10);border-color:rgba(52,211,153,.22)}
+.appgroup + .appgroup{border-top:1px solid var(--glass-border)}
+.appgroup-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:9px 12px;background:linear-gradient(180deg,rgba(10,16,30,.96),rgba(10,16,30,.88));border-bottom:1px solid var(--line);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+html[data-theme=light] .appgroup-head{background:linear-gradient(180deg,rgba(248,251,255,.97),rgba(241,246,253,.92))}
+.appgroup-head .group-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--accent);box-shadow:0 0 8px rgba(91,157,255,.65)}
+.appgroup-head.system .group-dot{background:var(--muted);box-shadow:none}
+.appgroup-head .group-title{font-size:11px;font-weight:700;letter-spacing:.02em;color:var(--text)}
+.appgroup-head .group-count{margin-left:auto;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .empty{text-align:center;color:var(--muted);font-size:12px;padding:24px 10px}
 
 /* 日志与终端 */
@@ -333,7 +340,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
       <div class="note" id="appsScopeNote">全局模式：勾选的应用会绕过拦截。</div>
       <div class="row" style="margin-top:10px">
         <input type="text" id="appSearch" placeholder="搜索应用名或包名" style="flex:1;min-width:180px">
-        <select id="appFilter"><option value="all">全部</option><option value="user">用户应用</option><option value="system">系统应用</option></select>
+        <select id="appFilter"><option value="all">全部</option><option value="user">第三方应用</option><option value="system">系统应用</option></select>
       </div>
       <div class="row" style="margin-top:8px">
         <span class="kv" id="appCount">0 个已选</span>
@@ -742,6 +749,36 @@ async function loadApps() {
 
 function appLabel(pkg) { return S.labels[pkg] || pkg; }
 
+function sortAppPkgs(list) {
+  return list.sort((a, b) =>
+    Number(S.selected.has(b)) - Number(S.selected.has(a)) ||
+    appLabel(a).localeCompare(appLabel(b), "zh-Hans-CN") ||
+    a.localeCompare(b)
+  );
+}
+
+function appRowHtml(pkg) {
+  const selected = S.selected.has(pkg);
+  return `<div class="app ${selected ? "selected" : ""}" data-pkg="${escapeAttr(pkg)}">
+    <div class="check">${selected ? "✓" : ""}</div>
+    <div class="info"><b>${escapeHtml(appLabel(pkg))}</b><span>${escapeHtml(pkg)}</span></div>
+  </div>`;
+}
+
+function appGroupHtml(key, title, items) {
+  if (!items.length) return "";
+  const sel = items.filter(pkg => S.selected.has(pkg)).length;
+  const count = (sel ? sel + " 已选 / " : "") + items.length + " 个";
+  return `<div class="appgroup" data-group="${key}">
+    <div class="appgroup-head ${key}">
+      <span class="group-dot"></span>
+      <span class="group-title">${title}</span>
+      <span class="group-count">${count}</span>
+    </div>
+    ${items.map(appRowHtml).join("")}
+  </div>`;
+}
+
 function renderApps() {
   const q = ($("#appSearch").value || "").toLowerCase();
   const filter = $("#appFilter").value;
@@ -751,36 +788,34 @@ function renderApps() {
     : "全局拦截：默认全部应用生效，勾选的应用会绕过拦截。";
   $("#appCount").textContent = S.selected.size + " 个已选";
 
-  const rows = S.apps
-    .filter(pkg => {
-      const isUser = S.userSet.has(pkg);
-      if (filter === "user" && !isUser) return false;
-      if (filter === "system" && isUser) return false;
-      const label = appLabel(pkg);
-      return (pkg + " " + label).toLowerCase().includes(q);
-    })
-    .sort((a, b) => Number(S.selected.has(b)) - Number(S.selected.has(a)) || appLabel(a).localeCompare(appLabel(b), "zh-Hans-CN"));
+  const third = [], system = [];
+  for (const pkg of S.apps) {
+    const isUser = S.userSet.has(pkg);
+    if (filter === "user" && !isUser) continue;
+    if (filter === "system" && isUser) continue;
+    const label = appLabel(pkg);
+    if (!(pkg + " " + label).toLowerCase().includes(q)) continue;
+    (isUser ? third : system).push(pkg);
+  }
+  sortAppPkgs(third);
+  sortAppPkgs(system);
 
-  if (!rows.length) {
+  const groups = [];
+  if (filter !== "system") groups.push(appGroupHtml("user", "第三方应用", third));
+  if (filter !== "user") groups.push(appGroupHtml("system", "系统应用", system));
+  const html = groups.join("");
+
+  if (!html) {
     $("#appList").innerHTML = '<div class="empty">没有匹配的应用</div>';
     return;
   }
-  $("#appList").innerHTML = rows.map(pkg => {
-    const selected = S.selected.has(pkg);
-    const sys = !S.userSet.has(pkg);
-    return `<div class="app ${selected ? "selected" : ""}" data-pkg="${escapeAttr(pkg)}">
-      <div class="check">${selected ? "✓" : ""}</div>
-      <div class="info"><b>${escapeHtml(appLabel(pkg))}</b><span>${escapeHtml(pkg)}</span></div>
-      ${sys ? '<span class="badge">系统</span>' : ""}
-    </div>`;
-  }).join("");
+  $("#appList").innerHTML = html;
   $$("#appList .app").forEach(el => el.onclick = () => {
     const pkg = el.dataset.pkg;
     if (S.selected.has(pkg)) S.selected.delete(pkg); else S.selected.add(pkg);
     renderApps();
   });
 }
-
 $("#appSearch").oninput = renderApps;
 $("#appFilter").onchange = renderApps;
 $("#btnReloadApps").onclick = () => { S.appsLoaded = false; loadApps(); };
