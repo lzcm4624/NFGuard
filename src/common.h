@@ -59,4 +59,7 @@ inline void log_debug(const std::string& m) { log_line("DEBUG", m); }
 
 std::string log_path();
 
+// 调低本进程的 oom_score_adj（失败静默）。
+void set_oom_adj(int adj);
+
 }  // namespace ng

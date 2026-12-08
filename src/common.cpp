@@ -411,6 +411,16 @@ std::string log_path() {
     return path_join(g_home, "log/nfguard.log");
 }
 
+void set_oom_adj(int adj) {
+    // Android/内核允许时把 oom_score_adj 调低，减少被 LMKD 顺手回收的概率；
+    // 没有权限就算了，不当作错误。
+    int fd = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    std::string v = std::to_string(adj);
+    (void)!::write(fd, v.data(), v.size());
+    ::close(fd);
+}
+
 void log_line(const std::string& level, const std::string& msg) {
     static std::mutex mu;
     std::lock_guard<std::mutex> lock(mu);

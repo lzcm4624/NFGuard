@@ -1,6 +1,6 @@
 id=nfguard
 name=NFGuard
-version=v1.2.1
-versionCode=121
+version=v1.2.2
+versionCode=122
 author=NFGuard
 description=基于 NFQUEUE 的系统级去广告模块。支持 DNS/SNI/Host 拦截、Hosts + AdGuard 规则、云端规则自动更新、按应用分流和 QUIC 处理。

@@ -19,6 +19,8 @@ class Firewall {
   public:
     bool apply(const FirewallOptions& opts);
     void remove();
+    // 检查当前内核里钩子还在不在（系统/其他模块可能清掉 iptables）。
+    bool verify();
     bool active() const { return active_; }
     const std::string& last_error() const { return last_error_; }
 
@@ -31,6 +33,9 @@ class Firewall {
                                 const std::vector<std::string>& spec);
 
     bool active_ = false;
+    bool active4_ = false;
+    bool active6_ = false;
+    FirewallOptions opts_;
     std::string last_error_;
 };
 

@@ -53,6 +53,7 @@ class Engine {
     int ready_fd_ = -1;
     RuleManager rules_;
     Firewall fw_;
+    FirewallOptions fw_opts_;
     std::vector<int> uid_allow_;
     std::vector<int> uid_block_;
     std::unordered_set<uint32_t> allow_set_;

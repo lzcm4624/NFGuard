@@ -1,8 +1,8 @@
-# NFGuard v1.2.0 真机验证说明
+# NFGuard v1.2.2 真机验证说明
 
 这是正式版的真机验证说明，重点确认：
 
-1. 静态编译的二进制能否在你的 vivo X100s / KernelSU 下执行；
+1. 静态编译的二进制能否在你的 KernelSU / APatch 设备上执行；
 2. 内核是否支持 `NFQUEUE`（`nfqueue0` / `nfqueue1` 能否绑定）；
 3. iptables 规则能否正常挂载、启动和停止。
 
@@ -26,7 +26,7 @@ su -c 'mkdir -p /data/adb/nfguard && touch /data/adb/nfguard/disable'
 
 ## 二、安装
 
-KernelSU → 模块 → 从本地安装 → 选择 `NFGuard-v1.2.0.zip` → 安装完成。
+KernelSU → 模块 → 从本地安装 → 选择 `NFGuard-v1.2.2.zip` → 安装完成。
 
 如果已经创建了 `disable`，重启不会自动启动；也可以先不重启，直接做下面的诊断。
 
@@ -122,7 +122,27 @@ nslookup -type=AAAA doubleclick.net 2400:xxxx::1
 
 ---
 
-## 五、WebUI
+## 五、引擎自己停止运行？怎么定位
+
+v1.2.2 起，任何一次引擎停止都会留下原因：
+
+1. WebUI 首页在停止状态下多一行「上次异常退出：…」，例如
+   `上次异常退出：SIGKILL（2026-12-08 07:41）· 运行 1 小时 30 分 · 被系统强杀：内存回收、后台限制或临时 Root 失效`；
+2. 「日志 → 看门狗」会记录每次退出：`引擎异常退出：SIGKILL(9)`，或 `引擎退出：code=5`；
+3. 「日志 → 崩溃」记录引擎自身崩溃（SIGSEGV 等）的信号和故障地址；
+4. 「日志 → 导出诊断到手机存储」会写到 `/sdcard/Download/DSH-Go/nfguard-diag-*.txt`，
+   包含版本、状态、上次退出、进程、iptables 和三个日志的末尾。
+
+对照结论：
+
+- `SIGKILL(9)`：被系统直接杀掉，常见于内存回收、后台限制，或临时 Root 掉线；引擎已调低 `oom_score_adj`，看门狗会尽快拉起。
+- `SIGTERM(15)`：收到了停止信号，例如手动停止、模块升级、其它脚本调用 `--stop`。
+- `SIGSEGV` / `SIGABRT` 等：引擎崩溃，看 `crash.log` 里的信号与地址。
+- `code=5 / 6 / 7`：启动阶段就失败——5 是 iptables 规则装不上，6 是 NFQUEUE 绑定失败，7 是内核不返回 UID（按应用模式不支持）。
+
+---
+
+## 六、WebUI
 
 KernelSU → 模块 → NFGuard → 打开 WebUI。
 
@@ -132,7 +152,7 @@ KernelSU → 模块 → NFGuard → 打开 WebUI。
 
 ---
 
-## 六、如果出问题
+## 七、如果出问题
 
 需要进一步排查时，记录下面三样：
 
@@ -154,7 +174,7 @@ su -c '/data/adb/modules/nfguard/bin/nfguard --stop'
 
 ---
 
-## 七、验证通过后
+## 八、验证通过后
 
 删除安全开关，恢复开机自启：
 

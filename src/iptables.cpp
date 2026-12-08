@@ -118,6 +118,28 @@ bool Firewall::add_rule_with_fallback(bool ipv6, bool mangle, const std::string&
     return false;
 }
 
+bool Firewall::verify() {
+    if (!active_) return false;
+    auto has = [&](bool ipv6, bool mangle, const char* chain) {
+        std::vector<std::string> args;
+        if (mangle) args = {"-t", "mangle"};
+        args.push_back("-C");
+        args.push_back("OUTPUT");
+        args.push_back("-j");
+        args.push_back(chain);
+        return run_iptables(ipv6, args);
+    };
+    if (active4_) {
+        if (!has(false, false, "NFGUARD")) return false;
+        if (opts_.block_quic && !has(false, true, "NFGUARD_M")) return false;
+    }
+    if (active6_) {
+        if (!has(true, false, "NFGUARD")) return false;
+        if (opts_.block_quic && !has(true, true, "NFGUARD_M")) return false;
+    }
+    return active4_ || active6_;
+}
+
 bool Firewall::apply(const FirewallOptions& opts) {
     remove();
     active_ = false;
@@ -205,7 +227,10 @@ bool Firewall::apply(const FirewallOptions& opts) {
         if (!ok6) log_warn("IPv6 规则安装失败: " + last_error_);
     }
 
-    active_ = ok4 || (opts.ipv6 && ok6);
+    active4_ = ok4;
+    active6_ = opts.ipv6 && ok6;
+    opts_ = opts;
+    active_ = active4_ || active6_;
     if (!active_) {
         if (last_error_.empty()) last_error_ = "未安装任何 NFQUEUE 规则";
         return false;
@@ -232,6 +257,8 @@ void Firewall::remove() {
     remove_one(false);
     remove_one(true);
     active_ = false;
+    active4_ = false;
+    active6_ = false;
 }
 
 }  // namespace ng

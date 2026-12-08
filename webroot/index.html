@@ -76,13 +76,14 @@ header{display:flex;align-items:center;gap:11px;margin-bottom:16px}
 }
 .sub{font-size:11px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
 .sp{flex:1}
-.iconbtn{width:40px;height:40px;flex:none;border-radius:14px;border:1px solid var(--glass-border);background:linear-gradient(155deg,var(--glass-strong),var(--glass));color:var(--text);display:grid;place-items:center;cursor:pointer;box-shadow:inset 0 1px 0 var(--glass-highlight),var(--shadow-soft);transition:transform .2s cubic-bezier(.2,.8,.2,1),border-color .2s}
+.actions{display:flex;align-items:center;gap:8px;flex:none}
+.iconbtn{width:40px;height:40px;flex:none;border-radius:13px;border:1px solid var(--glass-border);background:linear-gradient(155deg,var(--glass-strong),var(--glass));color:var(--text);display:grid;place-items:center;padding:0;line-height:0;cursor:pointer;box-shadow:inset 0 1px 0 var(--glass-highlight),var(--shadow-soft);transition:transform .2s cubic-bezier(.2,.8,.2,1),border-color .2s}
 .iconbtn:active{transform:scale(.94)}
-.iconbtn svg{width:18px;height:18px;display:block}
+.iconbtn svg{width:18px;height:18px;display:block;margin:0 auto;flex:none}
 #themeBtn .moon{display:none}
 html[data-theme=light] #themeBtn .sun{display:none}
 html[data-theme=light] #themeBtn .moon{display:block}
-.pill{display:flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--glass-border);border-radius:99px;background:linear-gradient(155deg,var(--glass-strong),var(--glass));box-shadow:inset 0 1px 0 var(--glass-highlight);font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}
+.pill{display:flex;align-items:center;gap:7px;height:40px;padding:0 13px;border:1px solid var(--glass-border);border-radius:99px;background:linear-gradient(155deg,var(--glass-strong),var(--glass));box-shadow:inset 0 1px 0 var(--glass-highlight);font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:.3s}
 .dot.on{background:var(--ok);box-shadow:0 0 0 4px rgba(52,211,153,.14),0 0 16px rgba(52,211,153,.75);animation:pulseDot 2.2s ease-in-out infinite}
 .dot.err{background:var(--bad);box-shadow:0 0 0 4px rgba(251,113,133,.14),0 0 14px rgba(251,113,133,.55)}
@@ -103,8 +104,6 @@ html[data-theme=light] #themeBtn .moon{display:block}
   background:linear-gradient(148deg,var(--glass-strong),var(--glass) 46%,var(--glass-soft));
   border:1px solid var(--glass-border);
   box-shadow:var(--shadow),inset 0 1px 0 var(--glass-highlight),inset 0 -1px 0 rgba(255,255,255,.02);
-  backdrop-filter:blur(var(--blur)) saturate(165%);
-  -webkit-backdrop-filter:blur(var(--blur)) saturate(165%);
 }
 .card>*{position:relative;z-index:1}
 @media (hover:hover){.card:hover{border-color:rgba(255,255,255,.20)}}
@@ -175,7 +174,7 @@ select{width:auto;min-width:110px;padding-right:30px}
 /* 应用列表 */
 .applist{max-height:52vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--glass-border);border-radius:16px;margin-top:10px;background:rgba(0,0,0,.12);box-shadow:inset 0 1px 6px rgba(0,0,0,.12)}
 html[data-theme=light] .applist{background:rgba(255,255,255,.34);box-shadow:inset 0 1px 4px rgba(15,23,42,.05)}
-.app{display:flex;align-items:center;gap:10px;padding:11px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .2s}
+.app{display:flex;align-items:center;gap:10px;padding:11px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .2s;content-visibility:auto;contain-intrinsic-size:auto 55px}
 .app:last-child{border-bottom:0}
 .app.selected{background:linear-gradient(90deg,rgba(91,157,255,.17),rgba(167,139,250,.07))}
 html[data-theme=light] .app.selected{background:linear-gradient(90deg,rgba(37,99,235,.10),rgba(124,58,237,.05))}
@@ -184,10 +183,15 @@ html[data-theme=light] .app.selected{background:linear-gradient(90deg,rgba(37,99
 .app .info{min-width:0;flex:1}
 .app .info b{display:block;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .app .info span{display:block;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app .tag{font-size:9px;color:var(--muted);border:1px solid var(--glass-border);border-radius:6px;padding:1px 5px;flex:none}
 .badge{font-size:9.5px;padding:2px 7px;border-radius:99px;background:rgba(255,255,255,.06);color:var(--muted);flex:none;border:1px solid var(--glass-border)}
 .badge.good{color:var(--ok);background:rgba(52,211,153,.10);border-color:rgba(52,211,153,.22)}
 .appgroup + .appgroup{border-top:1px solid var(--glass-border)}
-.appgroup-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:9px 12px;background:linear-gradient(180deg,rgba(10,16,30,.96),rgba(10,16,30,.88));border-bottom:1px solid var(--line);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.appgroup-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:9px 12px;background:linear-gradient(180deg,rgba(10,16,30,.98),rgba(10,16,30,.94));border-bottom:1px solid var(--line);cursor:pointer;user-select:none;-webkit-user-select:none}
+.appgroup-head::after{content:"";width:6px;height:6px;flex:none;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);transition:transform .2s;margin-left:2px}
+.appgroup.collapsed .appgroup-head::after{transform:rotate(-45deg)}
+.appgroup.collapsed .app,.appgroup.collapsed .more{display:none}
+.more{display:block;width:100%;border:0;border-top:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--accent);font-size:11.5px;font-weight:650;padding:11px;border-radius:0;box-shadow:none}
 html[data-theme=light] .appgroup-head{background:linear-gradient(180deg,rgba(248,251,255,.97),rgba(241,246,253,.92))}
 .appgroup-head .group-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--accent);box-shadow:0 0 8px rgba(91,157,255,.65)}
 .appgroup-head.system .group-dot{background:var(--muted);box-shadow:none}
@@ -248,8 +252,9 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
   .metric{padding:9px 8px}
   .metric b{font-size:16px}
   .metrics{gap:6px}
-  .pill{padding:6px 8px;font-size:10px}
-  .iconbtn{width:36px;height:36px}
+  .pill{height:36px;padding:0 10px;font-size:10px}
+  .iconbtn{width:36px;height:36px;border-radius:12px}
+  .actions{gap:6px}
 }
 @media (max-width:340px){
   .sub{display:none}
@@ -276,11 +281,13 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
       <div class="sub" id="subtitle">连接引擎中…</div>
     </div>
     <div class="sp"></div>
+    <div class="actions">
     <button class="iconbtn" id="themeBtn" title="切换主题" aria-label="切换亮色或暗色主题">
       <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M2.5 12h2M19.5 12h2M4.5 19.5l1.4-1.4M18.1 5.9l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5Z"/></svg>
     </button>
     <div class="pill"><span class="dot" id="dot"></span><span id="statusText">读取中</span></div>
+    </div>
   </header>
 
   <!-- 首页 -->
@@ -305,6 +312,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
       </div>
       <div class="note" style="margin-top:10px" id="updateLine">云端规则：未同步</div>
       <div class="note" id="watchdogLine" style="margin-top:4px">看门狗：待机</div>
+      <div class="note warn" id="exitLine" style="margin-top:4px;display:none"></div>
     </div>
 
     <div class="card">
@@ -384,11 +392,15 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
         <button data-log="blocked">拦截记录</button>
         <button data-log="update">同步日志</button>
         <button data-log="watchdog">看门狗</button>
+        <button data-log="crash">崩溃</button>
       </div>
       <pre id="logBox">加载中…</pre>
       <div class="row" style="margin-top:9px">
         <button id="btnReloadLog">刷新</button>
         <button class="ghost" id="btnClearLog">清空当前日志</button>
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button class="ghost" id="btnExportLog">导出诊断到手机存储</button>
       </div>
     </div>
   </section>
@@ -589,6 +601,36 @@ function renderHeader() {
     : "引擎未运行";
 }
 
+function renderExitLine(st, running) {
+  const el = $("#exitLine");
+  if (!el) return;
+  const le = (!running && st && st.last_exit) ? st.last_exit : null;
+  if (!le) { el.style.display = "none"; return; }
+  const at = String(le.at || "").replace("T", " ").slice(0, 16);
+  let text = "";
+  if (le.reason === "manual") text = "上次：手动停止" + (at ? "（" + at + "）" : "");
+  else if (le.reason === "signal") {
+    const name = le.signal_name || ("信号 " + (le.signal || "?"));
+    text = "上次异常退出：" + name + (at ? "（" + at + "）" : "");
+    if (le.uptime_s) text += " · 运行 " + formatUptime(le.uptime_s);
+  } else if (le.reason === "exit") {
+    text = "上次启动失败：错误码 " + (le.code ?? "?") + (at ? "（" + at + "）" : "");
+  } else {
+    text = "上次退出：" + (le.reason || "未知");
+  }
+  if (le.hint) text += " · " + le.hint;
+  el.textContent = text;
+  el.className = "note " + (le.reason === "manual" ? "" : "warn");
+  el.style.display = "";
+}
+
+function formatUptime(s) {
+  s = Number(s) || 0;
+  if (s >= 3600) return Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分";
+  if (s >= 60) return Math.floor(s / 60) + " 分 " + (s % 60) + " 秒";
+  return s + " 秒";
+}
+
 function renderHome() {
   const st = S.st;
   if (!st) return;
@@ -618,10 +660,11 @@ function renderHome() {
   $("#updateLine").innerHTML = line;
   const wd = $("#watchdogLine");
   if (wd) {
-    if (!running) { wd.textContent = "看门狗：待机"; wd.className = "note"; }
+    if (!running) { wd.textContent = st.watchdog ? "看门狗：守护中（引擎已停，稍后自动拉起）" : "看门狗：待机"; wd.className = "note" + (st.watchdog ? " good" : ""); }
     else if (st.watchdog) { wd.textContent = "看门狗：守护中"; wd.className = "note good"; }
     else { wd.textContent = "看门狗：未运行"; wd.className = "note warn"; }
   }
+  renderExitLine(st, running);
   $("#aboutLine").textContent = "NFGuard " + (st.version || "") + " · KernelSU / APatch 模块";
 }
 
@@ -710,20 +753,53 @@ function switchPage(page) {
 $$("nav button").forEach(b => b.onclick = () => switchPage(b.dataset.page));
 
 /* ---------- 应用 ---------- */
+const LABEL_CACHE_KEY = "nfguard-labels-v2";
+const GROUP_LIMIT = 80;
+
+function pkgInfoApi() {
+  if (window.ksu && typeof ksu.getPackagesInfo === "function") return ksu.getPackagesInfo.bind(ksu);
+  if (window.apatch && typeof apatch.getPackagesInfo === "function") return apatch.getPackagesInfo.bind(apatch);
+  return null;
+}
+
+function readLabelCache() {
+  try { const v = JSON.parse(localStorage.getItem(LABEL_CACHE_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+}
+
+function writeLabelCache(labels, pkgs) {
+  const keep = {};
+  for (const p of pkgs) if (labels[p]) keep[p] = labels[p];
+  try { localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(keep)); } catch (e) {}
+}
+
+// 应用名全量读取：先用手上的缓存立刻渲染，缺的名字分批补。
 async function loadLabels(pkgs) {
-  S.labels = {};
-  if (!window.ksu || typeof ksu.getPackagesInfo !== "function") return;
-  try {
-    const slice = pkgs.slice(0, 240);
-    for (let i = 0; i < slice.length; i += 80) {
-      const chunk = slice.slice(i, i + 80);
-      const raw = await ksu.getPackagesInfo(JSON.stringify(chunk));
+  const cache = readLabelCache();
+  S.labels = cache;
+  const api = pkgInfoApi();
+  if (!api) return;
+  const missing = pkgs.filter(p => !cache[p]);
+  for (let i = 0; i < missing.length; i += 120) {
+    try {
+      const raw = await api(JSON.stringify(missing.slice(i, i + 120)));
       const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
       for (const it of (arr || [])) {
-        if (it && it.packageName && it.appLabel) S.labels[it.packageName] = it.appLabel;
+        if (it && it.packageName && it.appLabel) cache[it.packageName] = it.appLabel;
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+    patchLabels();
+    await sleep(0);
+  }
+  writeLabelCache(cache, pkgs);
+}
+
+function patchLabels() {
+  $$("#appList .app").forEach(el => {
+    const b = el.querySelector(".info b");
+    if (!b) return;
+    const label = appLabel(el.dataset.pkg);
+    if (b.textContent !== label) b.textContent = label;
+  });
 }
 
 async function loadApps() {
@@ -741,9 +817,11 @@ async function loadApps() {
     const cur = lastJson((await exec(BIN + " --apps-list " + (scope === 2 ? "apps" : "global"))).out);
     S.selected = new Set(parseList(cur));
     S.revision = (cur && cur.revision) || "";
-    await loadLabels(S.apps);
+    S.limit = { user: GROUP_LIMIT, system: GROUP_LIMIT };
+    S.labels = readLabelCache();
     S.appsLoaded = true;
-    renderApps();
+    renderApps();                                  // 先用缓存/包名渲染，不阻塞
+    loadLabels(S.apps).then(() => renderApps());   // 名字补全后再排一次序
   });
 }
 
@@ -767,20 +845,29 @@ function appRowHtml(pkg) {
 
 function appGroupHtml(key, title, items) {
   if (!items.length) return "";
+  const collapsed = !!S.collapsed[key] && !S.query;
+  const shown = items.slice(0, S.limit[key] || GROUP_LIMIT);
+  const rest = items.length - shown.length;
   const sel = items.filter(pkg => S.selected.has(pkg)).length;
-  const count = (sel ? sel + " 已选 / " : "") + items.length + " 个";
-  return `<div class="appgroup" data-group="${key}">
-    <div class="appgroup-head ${key}">
+  const more = rest > 0
+    ? `<button class="more" data-more="${key}">再显示 ${Math.min(rest, GROUP_LIMIT)} 个 · 还有 ${rest} 个</button>`
+    : "";
+  return `<div class="appgroup ${collapsed ? "collapsed" : ""}" data-group="${key}" data-total="${items.length}" data-sel="${sel}">
+    <div class="appgroup-head ${key}" data-toggle="${key}">
       <span class="group-dot"></span>
       <span class="group-title">${title}</span>
-      <span class="group-count">${count}</span>
+      <span class="group-count">${sel ? sel + " 已选 / " : ""}${items.length} 个</span>
     </div>
-    ${items.map(appRowHtml).join("")}
+    ${shown.map(appRowHtml).join("")}
+    ${more}
   </div>`;
 }
 
 function renderApps() {
-  const q = ($("#appSearch").value || "").toLowerCase();
+  S.collapsed = S.collapsed || { user: false, system: true };
+  S.limit = S.limit || { user: GROUP_LIMIT, system: GROUP_LIMIT };
+  const q = ($("#appSearch").value || "").trim().toLowerCase();
+  S.query = q;
   const filter = $("#appFilter").value;
   const scope = Number(S.st && S.st.scope === 2 ? 2 : 1);
   $("#appsScopeNote").textContent = scope === 2
@@ -793,8 +880,7 @@ function renderApps() {
     const isUser = S.userSet.has(pkg);
     if (filter === "user" && !isUser) continue;
     if (filter === "system" && isUser) continue;
-    const label = appLabel(pkg);
-    if (!(pkg + " " + label).toLowerCase().includes(q)) continue;
+    if (q && !(pkg + " " + appLabel(pkg)).toLowerCase().includes(q)) continue;
     (isUser ? third : system).push(pkg);
   }
   sortAppPkgs(third);
@@ -810,13 +896,50 @@ function renderApps() {
     return;
   }
   $("#appList").innerHTML = html;
-  $$("#appList .app").forEach(el => el.onclick = () => {
-    const pkg = el.dataset.pkg;
-    if (S.selected.has(pkg)) S.selected.delete(pkg); else S.selected.add(pkg);
-    renderApps();
-  });
 }
-$("#appSearch").oninput = renderApps;
+
+// 勾选只改动这一行，不整表重绘（原来点一下要重建几百个节点，很卡）。
+function toggleApp(row) {
+  const pkg = row.dataset.pkg;
+  const on = !S.selected.has(pkg);
+  if (on) S.selected.add(pkg); else S.selected.delete(pkg);
+  row.classList.toggle("selected", on);
+  const check = row.querySelector(".check");
+  if (check) check.textContent = on ? "✓" : "";
+  $("#appCount").textContent = S.selected.size + " 个已选";
+  const group = row.closest(".appgroup");
+  if (group) {
+    const sel = Math.max(0, Number(group.dataset.sel || 0) + (on ? 1 : -1));
+    group.dataset.sel = String(sel);
+    const count = group.querySelector(".group-count");
+    if (count) count.textContent = (sel ? sel + " 已选 / " : "") + group.dataset.total + " 个";
+  }
+}
+
+$("#appList").addEventListener("click", e => {
+  const more = e.target.closest("[data-more]");
+  if (more) {
+    const key = more.dataset.more;
+    S.limit[key] = (S.limit[key] || GROUP_LIMIT) + GROUP_LIMIT;
+    renderApps();
+    return;
+  }
+  const head = e.target.closest("[data-toggle]");
+  if (head) {
+    const key = head.dataset.toggle;
+    S.collapsed[key] = !S.collapsed[key];
+    renderApps();
+    return;
+  }
+  const row = e.target.closest(".app");
+  if (row) toggleApp(row);
+});
+
+let appSearchTimer = null;
+$("#appSearch").oninput = () => {
+  clearTimeout(appSearchTimer);
+  appSearchTimer = setTimeout(renderApps, 130);
+};
 $("#appFilter").onchange = renderApps;
 $("#btnReloadApps").onclick = () => { S.appsLoaded = false; loadApps(); };
 $("#btnClearApps").onclick = () => { S.selected.clear(); renderApps(); };
@@ -896,7 +1019,8 @@ async function loadLog() {
     engine: HOME + "/log/nfguard.log",
     blocked: HOME + "/log/blocked.log",
     update: HOME + "/log/update.log",
-    watchdog: HOME + "/log/watchdog.log"
+    watchdog: HOME + "/log/watchdog.log",
+    crash: HOME + "/log/crash.log"
   };
   const path = paths[S.logKind] || paths.engine;
   const r = await exec(`tail -n 200 '${path}' 2>/dev/null`);
@@ -904,8 +1028,35 @@ async function loadLog() {
   $("#logBox").scrollTop = $("#logBox").scrollHeight;
 }
 $("#btnReloadLog").onclick = loadLog;
+
+// 一键把诊断打包写到手机存储，出问题时不用手动翻文件。
+$("#btnExportLog").onclick = async () => {
+  const dir = "/sdcard/Download/DSH-Go";
+  const name = "nfguard-diag-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14) + ".txt";
+  const file = dir + "/" + name;
+  const cmd = [
+    "mkdir -p '" + dir + "'",
+    "{ echo '== NFGuard 诊断 =='; echo; echo '-- version --'; " + BIN + " --version 2>&1;",
+    "echo; echo '-- status --'; " + BIN + " --status 2>&1;",
+    "echo; echo '-- last_exit --'; cat " + HOME + "/run/last_exit.json 2>/dev/null;",
+    "echo; echo '-- ps --'; ps -A -o PID,NAME 2>/dev/null | grep -i nfguard;",
+    "echo; echo '-- iptables --'; iptables -w 5 -S 2>&1 | grep -i nfguard;",
+    "echo; echo '-- watchdog.log (200) --'; tail -n 200 " + HOME + "/log/watchdog.log 2>/dev/null;",
+    "echo; echo '-- nfguard.log (300) --'; tail -n 300 " + HOME + "/log/nfguard.log 2>/dev/null;",
+    "echo; echo '-- crash.log (100) --'; tail -n 100 " + HOME + "/log/crash.log 2>/dev/null;",
+    "} > '" + file + "' 2>&1 && echo '" + file + "'"
+  ].join(" ");
+  try {
+    const r = await exec(cmd);
+    const out = String(r.out || "").trim().split("\n").pop();
+    if (r.code === 0 && out) toast("已导出：" + out.split("/").pop(), 3600);
+    else toast("导出失败：" + (r.err || out || "未知错误"), 3600);
+  } catch (e) {
+    toast("导出失败：" + e.message, 3600);
+  }
+};
 $("#btnClearLog").onclick = async () => {
-  const paths = { engine: HOME + "/log/nfguard.log", blocked: HOME + "/log/blocked.log", update: HOME + "/log/update.log", watchdog: HOME + "/log/watchdog.log" };
+  const paths = { engine: HOME + "/log/nfguard.log", blocked: HOME + "/log/blocked.log", update: HOME + "/log/update.log", watchdog: HOME + "/log/watchdog.log", crash: HOME + "/log/crash.log" };
   await exec(`: > '${paths[S.logKind]}' 2>/dev/null`);
   $("#logBox").textContent = "暂无日志";
   toast("已清空");

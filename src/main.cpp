@@ -28,7 +28,7 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.1";
+constexpr const char* kVersion = "1.2.2";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -36,6 +36,38 @@ std::string pid_path() { return ng::path_join(ng::g_home, "run/nfguard.pid"); }
 std::string counts_path() { return ng::path_join(ng::g_home, "cache/counts.json"); }
 std::string watchdog_pid_path() { return ng::path_join(ng::g_home, "run/watchdog.pid"); }
 std::string watchdog_log_path() { return ng::path_join(ng::g_home, "log/watchdog.log"); }
+std::string last_exit_path() { return ng::path_join(ng::g_home, "run/last_exit.json"); }
+int64_t g_engine_started_ms = 0;  // 看门狗侧记录的上次启动时间，用于计算运行时长
+
+const char* signal_name(int sig) {
+    switch (sig) {
+        case SIGTERM: return "SIGTERM";
+        case SIGINT: return "SIGINT";
+        case SIGKILL: return "SIGKILL";
+        case SIGSEGV: return "SIGSEGV";
+        case SIGABRT: return "SIGABRT";
+        case SIGBUS: return "SIGBUS";
+        case SIGILL: return "SIGILL";
+        case SIGFPE: return "SIGFPE";
+        case SIGHUP: return "SIGHUP";
+        case SIGQUIT: return "SIGQUIT";
+        default: return "SIG";
+    }
+}
+
+// 引擎上次退出的原因。由看门狗（唯一能拿到 wait 状态的一方）在引擎停止写入，
+// 引擎启动时清空，这样运行中不会显示过期记录。
+json read_last_exit() {
+    std::string raw = ng::read_file(last_exit_path(), 8u * 1024u);
+    if (raw.empty()) return json();
+    json j = json::parse(raw, nullptr, false);
+    return (j.is_discarded() || !j.is_object()) ? json() : j;
+}
+
+void record_last_exit(const json& j) {
+    ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755);
+    ng::write_file_atomic(last_exit_path(), j.dump(2) + "\n", 0644);
+}
 
 ng::RulePaths all_rule_paths() {
     return ng::RulePaths {
@@ -127,6 +159,10 @@ json status_json() {
         j["watchdog"] = wd;
         j["watchdog_pid"] = wd ? wpid : 0;
     }
+    {
+        json le = read_last_exit();
+        if (!le.is_null()) j["last_exit"] = le;
+    }
     if (!alive) {
         j["iptables_active"] = false;
         if (j.value("runtime", std::string()) != "error") j["runtime"] = "stopped";
@@ -169,6 +205,7 @@ std::string exe_path() {
 int start_engine(bool quiet, bool detach = true);
 int do_start(bool quiet);
 int start_watchdog(bool quiet);
+int do_stop(bool quiet, bool manual);
 int stop_watchdog();
 
 std::string update_pid_path() { return ng::path_join(ng::g_home, "run/update.pid"); }
@@ -308,7 +345,7 @@ int stop_watchdog() {
     return 0;
 }
 
-int do_stop(bool quiet) {
+int do_stop(bool quiet, bool manual) {
     ng::mkdir_p(ng::path_join(ng::g_home, "run"), 0755);
     stop_watchdog();
     int pid = read_pid();
@@ -331,6 +368,16 @@ int do_stop(bool quiet) {
     st["iptables_active"] = false;
     st["runtime"] = "stopped";
     st["pid"] = 0;
+    // 引擎启动时会清空这条记录；它只在“引擎确实被停掉”之后才可见。
+    if (manual) {
+        json le;
+        le["at"] = ng::now_iso();
+        le["reason"] = "manual";
+        le["by"] = "user";
+        le["hint"] = "由 --stop 停止（手动或模块脚本调用）";
+        record_last_exit(le);
+        st["last_exit"] = le;
+    }
     ng::write_file_atomic(state_path(), st.dump(2) + "\n", 0644);
     if (!quiet) print_json({{"status", "stopped"}, {"ok", true}});
     return 0;
@@ -359,6 +406,7 @@ int start_engine(bool quiet, bool detach) {
     if (child == 0) {
         ::close(pfd[0]);
         if (detach) setsid();
+        ng::set_oom_adj(-1000);  // 尽量别被系统内存回收顺手杀掉
         int logfd = ::open(ng::log_path().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (logfd >= 0) {
             dup2(logfd, STDOUT_FILENO);
@@ -383,27 +431,96 @@ int start_engine(bool quiet, bool detach) {
     if (pr > 0) n = ::read(pfd[0], &c, 1);
     ::close(pfd[0]);
 
-    if (n == 1 && c == 'R') return 0;
+    if (n == 1 && c == 'R') {
+        g_engine_started_ms = ng::now_ms();
+        return 0;
+    }
+    // 拿真实的退出码（5=iptables 失败、6=NFQUEUE 失败、7=内核不支持按应用），
+    // 只报一个笼统的 3 会把现场掩盖掉。
     int status = 0;
-    waitpid(child, &status, WNOHANG);
+    int rc = 3;
+    for (int i = 0; i < 10; ++i) {
+        pid_t w = ::waitpid(child, &status, WNOHANG);
+        if (w == child) {
+            if (WIFEXITED(status) && WEXITSTATUS(status) != 0) rc = WEXITSTATUS(status);
+            else if (WIFSIGNALED(status)) rc = 128 + WTERMSIG(status);
+            break;
+        }
+        if (w < 0) break;
+        ::usleep(100 * 1000);
+    }
     if (!quiet) {
         json e = {{"status", "error"}, {"error", "引擎启动失败，请查看日志"}};
+        e["code"] = rc;
         e["log"] = ng::log_path();
         print_json(e);
     }
-    return 3;
+    return rc;
 }
 
 volatile sig_atomic_t g_watchdog_stop = 0;
 void watchdog_signal(int) { g_watchdog_stop = 1; }
 
+// 引擎子进程的结束状态：只有看门狗拿得到，用来解释“自己停止运行”。
+void record_child_exit(pid_t pid, int status) {
+    json j;
+    j["at"] = ng::now_iso();
+    j["pid"] = static_cast<int>(pid);
+    j["by"] = "watchdog";
+    if (g_engine_started_ms > 0) {
+        j["uptime_s"] = static_cast<int>((ng::now_ms() - g_engine_started_ms) / 1000);
+    }
+    std::string log;
+    if (WIFSIGNALED(status)) {
+        int sig = WTERMSIG(status);
+        j["reason"] = "signal";
+        j["signal"] = sig;
+        j["signal_name"] = signal_name(sig);
+        switch (sig) {
+            case SIGKILL:
+                j["hint"] = "被系统强杀：内存回收、后台限制或临时 Root 失效";
+                break;
+            case SIGSEGV:
+            case SIGBUS:
+            case SIGABRT:
+            case SIGILL:
+            case SIGFPE:
+                j["hint"] = "引擎崩溃，细节见日志里的 crash.log";
+                break;
+            case SIGTERM:
+            case SIGINT:
+                j["hint"] = "收到停止信号：用户停止、模块升级或其它脚本";
+                break;
+            default: break;
+        }
+        log = std::string("引擎异常退出：") + signal_name(sig) + "(" + std::to_string(sig) + ")";
+    } else {
+        int code = WEXITSTATUS(status);
+        j["reason"] = "exit";
+        j["code"] = code;
+        if (code != 0) j["hint"] = "引擎启动阶段退出，错误码 " + std::to_string(code);
+        log = "引擎退出：code=" + std::to_string(code);
+    }
+    if (j.contains("hint")) log += " · " + j["hint"].get<std::string>();
+    watchdog_log("[watchdog] " + log);
+    // 如果已经有新引擎在跑（退出发生在重启窗口内），只记日志，不写 last_exit，
+    // 免得界面在运行中显示一条过期的退出记录。
+    if (!pid_alive(read_pid())) record_last_exit(j);
+    else {
+        json prev = load_state();
+        prev["last_exit"] = j;
+        ng::write_file_atomic(state_path(), prev.dump(2) + "\n", 0644);
+    }
+}
+
 int watchdog_loop() {
     watchdog_log("[watchdog] 启动");
     int backoff = 5;
     while (!g_watchdog_stop) {
-        // 引擎是看门狗的子进程，崩溃后会留下僵尸；先回收，否则 pid_alive 会误判。
+        // 引擎是看门狗的子进程，崩溃后会留下僵尸；先回收（并记录原因），否则 pid_alive 会误判。
         int st = 0;
-        while (::waitpid(-1, &st, WNOHANG) > 0) {}
+        pid_t reaped = 0;
+        while ((reaped = ::waitpid(-1, &st, WNOHANG)) > 0) record_child_exit(reaped, st);
         int pid = read_pid();
         if (pid_alive(pid)) {
             backoff = 5;
@@ -420,7 +537,7 @@ int watchdog_loop() {
             watchdog_log("[watchdog] 重启失败 rc=" + std::to_string(rc) + "，" +
                          std::to_string(backoff) + " 秒后重试");
             for (int i = 0; i < backoff && !g_watchdog_stop; ++i) ::sleep(1);
-            backoff = std::min(backoff * 2, 300);
+            backoff = std::min(backoff * 2, 60);
         }
     }
     watchdog_log("[watchdog] 停止");
@@ -442,6 +559,7 @@ int start_watchdog(bool quiet) {
     }
     if (child == 0) {
         setsid();
+        ng::set_oom_adj(-1000);
         int logfd = ::open(watchdog_log_path().c_str(),
                            O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (logfd < 0) logfd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
@@ -469,8 +587,17 @@ int start_watchdog(bool quiet) {
 
 int do_start(bool quiet) {
     int rc = start_engine(quiet);
-    if (rc != 0) return rc;
     int wrc = start_watchdog(quiet);
+    if (rc != 0) {
+        // 启动失败也把看门狗拉起来：开机阶段 root / iptables 没就绪很常见，
+        // 让看门狗按退避继续尝试，比停在“已停止”等人来点要好。
+        if (!quiet) {
+            json e = {{"status", "error"}, {"error", "引擎启动失败，看门狗会继续重试"}};
+            e["watchdog"] = wrc == 0;
+            print_json(e);
+        }
+        return rc;
+    }
     if (!quiet) {
         json st = status_json();
         st["status"] = "started";
@@ -553,7 +680,7 @@ int apps_apply(const std::string& scope, const std::string& revision, const std:
     }
     bool was_running = pid_alive(read_pid());
     if (was_running) {
-        do_stop(true);
+        do_stop(true, false);
         int rc = do_start(true);
         if (rc != 0) {
             print_json({{"status", "saved"}, {"scope", scope},
@@ -632,9 +759,9 @@ int main(int argc, char** argv) {
         return ok ? 0 : 2;
     }
     if (cmd == "--start") return do_start(false);
-    if (cmd == "--stop") return do_stop(false);
+    if (cmd == "--stop") return do_stop(false, true);
     if (cmd == "--restart") {
-        do_stop(true);
+        do_stop(true, false);
         return do_start(false);
     }
     if (cmd == "--run") {
@@ -753,7 +880,7 @@ int main(int argc, char** argv) {
         }
         bool was = pid_alive(read_pid());
         if (was) {
-            do_stop(true);
+            do_stop(true, false);
             do_start(true);
         }
         write_counts_cache();
@@ -997,7 +1124,7 @@ int main(int argc, char** argv) {
         }
         bool was = pid_alive(read_pid());
         if (was) {
-            do_stop(true);
+            do_stop(true, false);
             do_start(true);
         }
         write_counts_cache();

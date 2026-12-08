@@ -9,7 +9,9 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <linux/netfilter.h>
 #include <nlohmann/json.hpp>
@@ -27,7 +29,93 @@ std::atomic<bool> g_reload {false};
 
 namespace {
 
-constexpr const char* kVersion = "1.2.1";
+constexpr const char* kVersion = "1.2.2";
+
+// 崩溃现场只允许 open/write 这类异步信号安全操作：路径提前算好，
+// 数字自己转，避免在堆已经损坏时再调用 malloc。
+std::string g_crash_path;
+
+char* put_str(char* p, const char* s) {
+    while (*s) *p++ = *s++;
+    return p;
+}
+
+char* put_num(char* p, long v) {
+    if (v < 0) { *p++ = '-'; v = -v; }
+    char tmp[24];
+    int n = 0;
+    do { tmp[n++] = static_cast<char>('0' + v % 10); v /= 10; } while (v && n < 24);
+    while (n) *p++ = tmp[--n];
+    return p;
+}
+
+char* put_hex(char* p, unsigned long v) {
+    static const char* d = "0123456789abcdef";
+    char tmp[20];
+    int n = 0;
+    do { tmp[n++] = d[v & 0xF]; v >>= 4; } while (v && n < 20);
+    while (n) *p++ = tmp[--n];
+    return p;
+}
+
+const char* crash_sig_name(int sig) {
+    switch (sig) {
+        case SIGSEGV: return "SIGSEGV";
+        case SIGBUS: return "SIGBUS";
+        case SIGABRT: return "SIGABRT";
+        case SIGILL: return "SIGILL";
+        case SIGFPE: return "SIGFPE";
+        case SIGTERM: return "SIGTERM";
+        case SIGKILL: return "SIGKILL";
+        default: return "SIG";
+    }
+}
+
+void write_crash(const char* kind, int sig, const void* addr) {
+    if (g_crash_path.empty()) return;
+    int fd = ::open(g_crash_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    char buf[192];
+    char* p = buf;
+    p = put_str(p, "crash kind=");
+    p = put_str(p, kind);
+    if (sig > 0) {
+        p = put_str(p, " signal=");
+        p = put_num(p, sig);
+        p = put_str(p, " name=");
+        p = put_str(p, crash_sig_name(sig));
+    }
+    if (addr) {
+        p = put_str(p, " addr=0x");
+        p = put_hex(p, reinterpret_cast<unsigned long>(addr));
+    }
+    p = put_str(p, " epoch=");
+    p = put_num(p, static_cast<long>(::time(nullptr)));
+    p = put_str(p, "\n");
+    (void)!::write(fd, buf, static_cast<size_t>(p - buf));
+    ::close(fd);
+}
+
+void fatal_handler(int sig, siginfo_t* si, void*) {
+    write_crash("fatal", sig, si ? si->si_addr : nullptr);
+    ::signal(sig, SIG_DFL);
+    ::raise(sig);
+}
+
+void terminate_handler() {
+    write_crash("terminate", 0, nullptr);
+    std::abort();
+}
+
+void install_crash_handlers(const std::string& home) {
+    g_crash_path = path_join(home, "log/crash.log");
+    struct sigaction sa {};
+    sa.sa_sigaction = fatal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE}) ::sigaction(sig, &sa, nullptr);
+    std::set_terminate(terminate_handler);
+}
 
 #ifndef IPV6_FREEBIND
 #define IPV6_FREEBIND 78
@@ -553,6 +641,8 @@ void Engine::reload_rules() {
 
 int Engine::run() {
     started_at_ = now_iso();
+    install_crash_handlers(home_);
+    set_oom_adj(-1000);
     if (!mkdir_p(path_join(home_, "run"), 0755) || !mkdir_p(path_join(home_, "log"), 0755)) {
         log_error("无法创建运行目录 " + home_);
         if (ready_fd_ >= 0) {
@@ -576,6 +666,8 @@ int Engine::run() {
         return 3;
     }
     write_file(path_join(home_, "run/nfguard.pid"), std::to_string(getpid()) + "\n", 0644);
+    // 上一轮的退出记录只对“停止中的引擎”有意义，启动成功后清掉，避免过期误导。
+    ::unlink(path_join(home_, "run/last_exit.json").c_str());
 
     signal(SIGTERM, signal_handler);
     signal(SIGINT, signal_handler);
@@ -623,6 +715,7 @@ int Engine::run() {
     fo.uid_allow = uid_allow_;
     fo.uid_block = uid_block_;
 
+    fw_opts_ = fo;
     if (!fw_.apply(fo)) {
         log_error("iptables 规则安装失败: " + fw_.last_error());
         write_state(false, "error");
@@ -688,11 +781,27 @@ int Engine::run() {
         ready_fd_ = -1;
     }
 
+    int heal_tick = 0;
     while (!g_stop.load()) {
         for (int i = 0; i < 10 && !g_stop.load(); ++i) usleep(100 * 1000);
         if (g_reload.exchange(false)) {
             reload_rules();
             refresh_update_status();
+            heal_tick = 0;
+            // 规则重新加载时顺带确认防火墙钩子还在（系统偶尔会清掉 iptables）。
+            if (!fw_.verify()) {
+                log_warn("防火墙规则已丢失，重新下发");
+                fw_.apply(fw_opts_);
+            }
+        }
+        // 每 30 秒自检一次：有些系统/网络切换会清空 iptables，钩子没了
+        // 引擎看起来还在跑，实际已经不再拦截。
+        if (++heal_tick >= 3) {
+            heal_tick = 0;
+            if (!fw_.verify()) {
+                log_warn("防火墙钩子缺失（可能被系统清空），重新下发规则");
+                if (!fw_.apply(fw_opts_)) log_error("重新下发防火墙规则失败: " + fw_.last_error());
+            }
         }
         write_state(true, "running");
     }
