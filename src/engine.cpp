@@ -29,7 +29,7 @@ std::atomic<bool> g_reload {false};
 
 namespace {
 
-constexpr const char* kVersion = "1.2.6";
+constexpr const char* kVersion = "1.2.7";
 
 // 崩溃现场只允许 open/write 这类异步信号安全操作：路径提前算好，
 // 数字自己转，避免在堆已经损坏时再调用 malloc。

@@ -9,6 +9,7 @@
 #include "rules.h"
 
 #include <cerrno>
+#include <dirent.h>
 #include <csignal>
 #include <fcntl.h>
 #include <nlohmann/json.hpp>
@@ -34,7 +35,7 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.6";
+constexpr const char* kVersion = "1.2.7";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -189,89 +190,203 @@ void take_badging_label(const std::string& line, std::string& zhcn, std::string&
     else if (key == "application-label") def = val;
 }
 
-// 用 aapt 读每个 APK 的真实应用名：管理器拿不到系统应用名字时兜底。
-int apps_labels(bool force) {
-    const std::string cache_path = ng::path_join(ng::g_home, "cache/labels.json");
-    json cache = json::object();
-    {
-        std::string raw = ng::read_file(cache_path, 1024u * 1024u);
-        if (!raw.empty()) {
-            json j = json::parse(raw, nullptr, false);
-            if (j.is_object()) cache = j;
+// ------------------- 应用枚举：直接扫 APK，不依赖 pm -------------------
+// 很多机型上在模块的 root shell 里 pm 拉不到列表（SELinux / cmd 不可用），
+// 这时第三方/系统就会分错。改成扫目录 + aapt 读清单，结果缓存在 cache/apps.json。
+
+struct AppEntry {
+    std::string pkg;
+    std::string label;
+    std::string apk;
+    bool third = false;
+    bool launcher = false;
+};
+
+struct ScanDirSpec {
+    const char* dir;
+    bool third;
+    int depth;
+    bool base_only;
+};
+
+const ScanDirSpec kScanDirs[] = {
+    {"/data/app", true, 4, true},
+    {"/system/app", false, 3, false},
+    {"/system/priv-app", false, 3, false},
+    {"/product/app", false, 3, false},
+    {"/product/priv-app", false, 3, false},
+    {"/system_ext/app", false, 3, false},
+    {"/system_ext/priv-app", false, 3, false},
+    {"/vendor/app", false, 3, false},
+    {"/odm/app", false, 3, false},
+    {"/odm/priv-app", false, 3, false},
+};
+
+std::string apps_cache_path() { return ng::path_join(ng::g_home, "cache/apps.json"); }
+
+void walk_apks(const std::string& dir, int depth, bool base_only, std::vector<std::string>& out) {
+    DIR* d = ::opendir(dir.c_str());
+    if (!d) return;
+    struct dirent* e = nullptr;
+    while ((e = ::readdir(d)) != nullptr) {
+        std::string name = e->d_name;
+        if (name == "." || name == "..") continue;
+        std::string path = dir + "/" + name;
+        struct stat st {};
+        if (::stat(path.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth > 0) walk_apks(path, depth - 1, base_only, out);
+        } else if (S_ISREG(st.st_mode)) {
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".apk") == 0) {
+                if (!base_only || name == "base.apk") out.push_back(path);
+            }
         }
     }
-    json known = cache.contains("labels") && cache["labels"].is_object() ? cache["labels"] : json::object();
+    ::closedir(d);
+}
 
-    // 包名 -> APK 路径
-    std::string listing;
-    if (const char* e = std::getenv("NFGUARD_PM_LIST")) listing = ng::read_file(e, 8u * 1024u * 1024u);
-    if (listing.empty()) {
-        ng::ProcResult r = ng::run({"/system/bin/sh", "-c", "pm list packages -f"}, "", 30000);
-        listing = r.out;
+bool parse_badging(const std::string& out, std::string& pkg, std::string& label, bool& launcher) {
+    std::string zhcn, zh, def;
+    for (auto& line : ng::split_lines(out)) {
+        if (line.rfind("package: name='", 0) == 0) {
+            size_t s = 15;
+            size_t e = line.find('\'', s);
+            if (e != std::string::npos) pkg = line.substr(s, e - s);
+        } else if (line.rfind("launchable-activity:", 0) == 0) {
+            launcher = true;
+        } else if (line.rfind("application-label", 0) == 0) {
+            take_badging_label(line, zhcn, zh, def);
+        }
     }
-    std::vector<std::pair<std::string, std::string>> todo;
-    size_t total = 0;
-    for (auto& line : ng::split_lines(listing)) {
-        auto parsed = parse_package_line(line);
-        if (parsed.first.empty()) continue;
-        ++total;
-        bool have = !force && known.contains(parsed.first) &&
-                    !known[parsed.first].get<std::string>().empty();
-        if (!have && !parsed.second.empty()) todo.emplace_back(parsed);
+    label = !zhcn.empty() ? zhcn : (!zh.empty() ? zh : def);
+    return !pkg.empty();
+}
+
+json apps_json(const std::vector<AppEntry>& apps) {
+    json arr = json::array();
+    for (const auto& a : apps) {
+        json j;
+        j["pkg"] = a.pkg;
+        j["label"] = a.label;
+        j["third"] = a.third;
+        j["launcher"] = a.launcher;
+        arr.push_back(j);
+    }
+    return arr;
+}
+
+std::vector<AppEntry> read_apps_cache() {
+    std::vector<AppEntry> out;
+    std::string raw = ng::read_file(apps_cache_path(), 8u * 1024u * 1024u);
+    if (raw.empty()) return out;
+    json j = json::parse(raw, nullptr, false);
+    if (!j.is_object() || !j.contains("apps") || !j["apps"].is_array()) return out;
+    int64_t at = j.value("at", static_cast<int64_t>(0));
+    if (::time(nullptr) - at > 12 * 3600) return out;  // 12 小时后重扫
+    for (const auto& it : j["apps"]) {
+        AppEntry a;
+        a.pkg = it.value("pkg", std::string());
+        a.label = it.value("label", std::string());
+        a.third = it.value("third", false);
+        a.launcher = it.value("launcher", false);
+        if (!a.pkg.empty()) out.push_back(a);
+    }
+    return out;
+}
+
+void write_apps_cache(const std::vector<AppEntry>& apps) {
+    json j;
+    j["at"] = static_cast<int64_t>(::time(nullptr));
+    j["apps"] = apps_json(apps);
+    ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
+    ng::write_file_atomic(apps_cache_path(), j.dump() + "\n", 0644);
+}
+
+std::vector<AppEntry> scan_apps(bool force) {
+    if (!force) {
+        auto cached = read_apps_cache();
+        if (!cached.empty()) return cached;
+    }
+    std::vector<std::pair<std::string, bool>> apks;  // path, third
+    if (const char* f = std::getenv("NFGUARD_SCAN_APKS")) {
+        for (auto& line : ng::split_lines(ng::read_file(f, 8u * 1024u * 1024u))) {
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            apks.emplace_back(ng::trim(line.substr(0, tab)), line.substr(tab + 1) == "1");
+        }
+    } else {
+        for (const auto& spec : kScanDirs) {
+            std::vector<std::string> found;
+            walk_apks(spec.dir, spec.depth, spec.base_only, found);
+            for (auto& p : found) apks.emplace_back(p, spec.third);
+        }
     }
 
     const std::string aapt = aapt_path();
+    std::vector<AppEntry> apps;
     std::mutex mu;
     std::atomic<size_t> next{0};
-    int labeled = 0;
-    int failed = 0;
-    int aapt_ok = -1;  // -1 未跑，1 至少成功过一次，0 全部失败
-    std::vector<std::string> errors;
+    std::atomic<int> aapt_fail{0};
     auto worker = [&]() {
         for (;;) {
             size_t i = next.fetch_add(1);
-            if (i >= todo.size()) return;
-            ng::ProcResult r = ng::run({aapt, "dump", "badging", todo[i].second}, "", 4000);
-            std::string zhcn, zh, def;
-            for (auto& line : ng::split_lines(r.out)) {
-                if (line.rfind("application-label", 0) == 0) take_badging_label(line, zhcn, zh, def);
-            }
-            std::string label = !zhcn.empty() ? zhcn : (!zh.empty() ? zh : def);
-            std::lock_guard<std::mutex> lock(mu);
-            if (r.code == 0) aapt_ok = 1;
-            else if (aapt_ok < 0) aapt_ok = 0;
-            if (label.empty() || label == todo[i].first) {
-                ++failed;
-                if (errors.size() < 3)
-                    errors.push_back(todo[i].first + " code=" + std::to_string(r.code) +
-                                     (r.err.empty() ? "" : " " + ng::trim(r.err).substr(0, 120)));
+            if (i >= apks.size()) return;
+            ng::ProcResult r = ng::run({aapt, "dump", "badging", apks[i].first}, "", 5000);
+            std::string pkg, label;
+            bool launcher = false;
+            if (r.code != 0 || !parse_badging(r.out, pkg, label, launcher)) {
+                aapt_fail.fetch_add(1);
                 continue;
             }
-            known[todo[i].first] = label;
-            ++labeled;
+            std::lock_guard<std::mutex> lock(mu);
+            bool merged = false;
+            for (auto& a : apps) {
+                if (a.pkg != pkg) continue;
+                merged = true;
+                a.third = a.third || apks[i].second;
+                a.launcher = a.launcher || launcher;
+                if (a.label.empty()) a.label = label;
+                break;
+            }
+            if (!merged) {
+                AppEntry a;
+                a.pkg = pkg;
+                a.label = label;
+                a.apk = apks[i].first;
+                a.third = apks[i].second;
+                a.launcher = launcher;
+                apps.push_back(std::move(a));
+            }
         }
     };
     std::vector<std::thread> pool;
-    for (int i = 0; i < 4; ++i) pool.emplace_back(worker);
+    int threads = 8;
+    for (int i = 0; i < threads; ++i) pool.emplace_back(worker);
     for (auto& t : pool) t.join();
+    std::sort(apps.begin(), apps.end(), [](const AppEntry& a, const AppEntry& b) { return a.pkg < b.pkg; });
+    if (!apps.empty()) write_apps_cache(apps);
+    return apps;
+}
 
+int apps_labels(bool force) {
+    std::vector<AppEntry> apps = scan_apps(force);
+    json labels = json::object();
+    int failed = 0;
+    for (const auto& a : apps) {
+        if (!a.label.empty() && a.label != a.pkg) labels[a.pkg] = a.label;
+        else ++failed;
+    }
     json out;
-    out["ok"] = true;
-    out["total"] = static_cast<int>(total);
-    out["candidates"] = static_cast<int>(todo.size());
-    out["labeled"] = labeled;
+    out["ok"] = !apps.empty();
+    out["total"] = static_cast<int>(apps.size());
+    out["labeled"] = static_cast<int>(labels.size());
     out["failed"] = failed;
-    out["aapt_ok"] = aapt_ok;
-    if (!errors.empty()) out["errors"] = errors;
-    out["aapt"] = aapt;
-    out["labels"] = known;
-    ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
-    json cached;
-    cached["at"] = static_cast<int64_t>(::time(nullptr));
-    cached["labels"] = known;
-    ng::write_file_atomic(cache_path, cached.dump() + "\n", 0644);
+    out["aapt_ok"] = apps.empty() ? 0 : 1;
+    out["aapt"] = aapt_path();
+    out["labels"] = labels;
+    if (apps.empty()) out["error"] = "没有扫到任何 APK（检查 " + std::string(kScanDirs[0].dir) + " 是否可读）";
     print_json(out);
-    return 0;
+    return apps.empty() ? 1 : 0;
 }
 
 int version_code_of(const std::string& raw) {
@@ -860,41 +975,32 @@ json apps_list(const std::string& scope) {
     } else if (scope == "apps") {
         pkgs = cfg.block_apps;
     } else {
-        // 已经不能用 uid<10000 判断系统应用了：现在大部分预装应用的 uid 也在 10000 以上，
-        // 会整片被算成“第三方”。改用 pm 的 -3（data 分区）和有桌面入口的包。
-        std::string err;
-        std::vector<std::string> third = ng::list_third_party_packages(&err);
-        std::vector<std::string> launcher = ng::list_launcher_packages(&err);
-        std::set<std::string> set;
-        if (scope == "user") {
-            set.insert(third.begin(), third.end());
-            if (set.empty()) {
-                for (const auto& a : ng::list_installed_apps(&err))
-                    if (!a.system) set.insert(a.pkg);
+        // 直接按扫描结果分：third=装在 /data/app，launcher=有桌面入口。
+        auto apps = scan_apps(false);
+        for (const auto& a : apps) {
+            if (scope == "user") {
+                if (!a.third) continue;
+            } else if (!a.third && !a.launcher) {
+                continue;
             }
-        } else {
-            set.insert(launcher.begin(), launcher.end());
-            set.insert(third.begin(), third.end());
-            // query-activities 不可用时退化成全量包（overlay 后面会过滤掉），
-            // 否则系统应用会整组消失。
-            if (launcher.empty()) {
+            pkgs.push_back(a.pkg);
+        }
+        if (pkgs.empty()) {
+            // 扫描失败时退回 pm / packages.list，至少别让列表空着
+            std::string err;
+            auto third = ng::list_third_party_packages(&err);
+            auto launcher = ng::list_launcher_packages(&err);
+            std::set<std::string> set;
+            if (scope == "user") {
+                set.insert(third.begin(), third.end());
+            } else {
+                set.insert(launcher.begin(), launcher.end());
+                set.insert(third.begin(), third.end());
+            }
+            if (set.empty()) {
                 for (const auto& a : ng::list_installed_apps(&err)) set.insert(a.pkg);
             }
-            if (set.empty()) {
-                for (const auto& a : ng::list_installed_apps(&err)) set.insert(a.pkg);
-            }
-        }
-        for (const auto& p : set) {
-            // overlay / 资源包不是可点击的应用，混在列表里只会干扰
-            if (p.find(".overlay.") != std::string::npos) continue;
-            if (p.size() > 8 && p.compare(p.size() - 8, 8, ".overlay") == 0) continue;
-            pkgs.push_back(p);
-        }
-        if (pkgs.empty() && !err.empty()) {
-            out["status"] = "failed";
-            out["reason"] = "package_query";
-            out["error"] = err;
-            return out;
+            for (const auto& p : set) pkgs.push_back(p);
         }
     }
     std::sort(pkgs.begin(), pkgs.end());
