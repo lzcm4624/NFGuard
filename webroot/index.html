@@ -292,6 +292,15 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
 
   <!-- 首页 -->
   <section class="page active" id="page-home">
+    <div class="card" id="updateCard" style="display:none">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:10px">
+        <div>
+          <div style="font-weight:700;font-size:14px">发现新版本 <span id="updateVer"></span></div>
+          <div class="note" id="updateNote">也可以直接在 Root 管理器的模块页更新</div>
+        </div>
+        <button id="updateBtn" style="flex:none">去更新</button>
+      </div>
+    </div>
     <div class="card hero">
       <div class="split">
         <div>
@@ -449,6 +458,12 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
     <div class="card">
       <h2>关于</h2>
       <div class="note" id="aboutLine">NFGuard · KernelSU / APatch 模块</div>
+      <div class="note" id="aboutVersion" style="margin-top:6px">版本读取中…</div>
+      <div class="row" style="margin-top:9px">
+        <button id="btnCheckUpdate">检查更新</button>
+        <button class="ghost" id="btnOpenRelease" style="display:none">打开发布页</button>
+      </div>
+      <div class="note" id="updateStatusLine" style="margin-top:6px"></div>
       <div class="note" style="margin-top:6px">数据目录 /data/adb/nfguard · 规则目录 /data/adb/nfguard/rules</div>
     </div>
   </section>
@@ -666,6 +681,37 @@ function renderHome() {
   }
   renderExitLine(st, running);
   $("#aboutLine").textContent = "NFGuard " + (st.version || "") + " · KernelSU / APatch 模块";
+  const av = $("#aboutVersion");
+  if (av && st.version) av.textContent = "当前版本 v" + String(st.version).replace(/^v/i, "") + (st.watchdog ? " · 看门狗运行中" : "");
+}
+
+/* ---------- 版本检查 ---------- */
+let latestUrl = "";
+async function checkUpdate(force) {
+  const r = await exec(BIN + " --check-update" + (force ? " --force" : ""));
+  const j = lastJson(r.out) || {};
+  const best = String(j.latest || "").replace(/^v/i, "");
+  latestUrl = j.url || j.zip || "";
+  const card = $("#updateCard");
+  if (j.update_available && best) {
+    $("#updateVer").textContent = "v" + best;
+    card.style.display = "";
+    $("#updateStatusLine").textContent = "发现新版本 v" + best;
+    $("#btnOpenRelease").style.display = "";
+  } else {
+    card.style.display = "none";
+    const st = S.st || {};
+    $("#updateStatusLine").textContent = j.ok
+      ? "已是最新版本" + (st.version ? "（v" + String(st.version).replace(/^v/i, "") + "）" : "")
+      : "检查失败：" + (j.error || "网络不可用");
+  }
+  return j;
+}
+
+async function openRelease() {
+  if (!latestUrl) { toast("没有可用的发布页", 2600); return; }
+  try { await exec("am start -a android.intent.action.VIEW -d '" + latestUrl + "'"); }
+  catch (e) { toast("打开失败：" + e.message, 3000); }
 }
 
 /* ---------- 操作 ---------- */
@@ -1030,6 +1076,13 @@ async function loadLog() {
   $("#logBox").textContent = (r.out || "").trim() || "暂无日志";
   $("#logBox").scrollTop = $("#logBox").scrollHeight;
 }
+$("#btnCheckUpdate").onclick = async () => {
+  $("#updateStatusLine").textContent = "检查中…";
+  try { await checkUpdate(true); } catch (e) { $("#updateStatusLine").textContent = "检查失败：" + e.message; }
+};
+$("#updateBtn").onclick = openRelease;
+$("#btnOpenRelease").onclick = openRelease;
+
 $("#btnReloadLog").onclick = loadLog;
 
 // 一键把诊断打包写到手机存储，出问题时不用手动翻文件。
@@ -1190,6 +1243,7 @@ function escapeAttr(s) { return escapeHtml(s).replace(/`/g, "&#96;"); }
   }
   await refreshStatus();
   loadHomeBlocked();
+  checkUpdate(false).catch(() => {});
   setInterval(() => {
     if (S.busy) return;
     if (S.page === "home") refreshStatus();

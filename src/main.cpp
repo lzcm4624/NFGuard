@@ -20,15 +20,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 using json = nlohmann::json;
 using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.2";
+constexpr const char* kVersion = "1.2.3";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -136,6 +138,110 @@ json load_state() {
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return json::object();
     return j;
+}
+
+int version_code_of(const std::string& raw) {
+    std::string s = raw;
+    while (!s.empty() && (s[0] == 'v' || s[0] == 'V' || s[0] == ' ')) s.erase(s.begin());
+    int a = 0, b = 0, c = 0;
+    if (std::sscanf(s.c_str(), "%d.%d.%d", &a, &b, &c) >= 2) return a * 100 + b * 10 + c;
+    return 0;
+}
+
+bool fetch_json(const std::string& url, json& out, std::string& err) {
+    ng::FetchOptions opt;
+    opt.timeout_sec = 15;
+    opt.max_bytes = 256u * 1024u;
+    opt.user_agent = std::string("NFGuard/") + kVersion;
+    opt.extra_headers.push_back("Accept: application/vnd.github+json");
+    ng::FetchResult r = ng::http_get(url, opt);
+    if (!r.ok) {
+        err = r.error.empty() ? ("HTTP " + std::to_string(r.http_status)) : r.error;
+        return false;
+    }
+    json j = json::parse(r.body, nullptr, false);
+    if (j.is_discarded()) {
+        err = "返回内容不是 JSON";
+        return false;
+    }
+    out = j;
+    return true;
+}
+
+// 从 GitHub 的最新 release 拿版本；失败再退回 jsDelivr 上的 update.json。
+int check_update(bool force) {
+    ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
+    const std::string cpath = ng::path_join(ng::g_home, "cache/latest.json");
+    json cache;
+    {
+        std::string raw = ng::read_file(cpath, 64u * 1024u);
+        if (!raw.empty()) cache = json::parse(raw, nullptr, false);
+        if (!cache.is_object()) cache = json();
+    }
+    const int64_t now = static_cast<int64_t>(::time(nullptr));
+    const int64_t ttl = 6 * 3600;
+    if (!force && cache.contains("checked_at") && cache.contains("latest") &&
+        now - cache["checked_at"].get<int64_t>() < ttl) {
+        json out = cache;
+        out["current"] = kVersion;
+        out["update_available"] = version_code_of(out["latest"]) > version_code_of(kVersion);
+        out["cached"] = true;
+        print_json(out);
+        return 0;
+    }
+
+    json got;
+    std::string err;
+    bool ok = false;
+    {
+        json j;
+        if (fetch_json("https://api.github.com/repos/lzcm4624/NFGuard/releases/latest", j, err) &&
+            j.contains("tag_name") && j["tag_name"].is_string()) {
+            got["latest"] = j["tag_name"].get<std::string>();
+            got["url"] = j.value("html_url", std::string());
+            got["source"] = "github";
+            if (j.contains("assets") && j["assets"].is_array()) {
+                for (const auto& a : j["assets"]) {
+                    std::string name = a.value("name", std::string());
+                    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".zip") == 0 &&
+                        name.rfind("NFGuard-v", 0) == 0) {
+                        got["zip"] = a.value("browser_download_url", std::string());
+                        break;
+                    }
+                }
+            }
+            ok = true;
+        }
+    }
+    if (!ok) {
+        json j;
+        if (fetch_json("https://cdn.jsdelivr.net/gh/lzcm4624/NFGuard@main/update.json", j, err) &&
+            j.contains("version")) {
+            got["latest"] = j.value("version", std::string());
+            got["url"] = j.value("zipUrl", std::string());
+            got["zip"] = j.value("zipUrl", std::string());
+            got["source"] = "jsdelivr";
+            ok = true;
+        }
+    }
+    if (!ok) {
+        json out = cache.is_object() ? cache : json::object();
+        out["current"] = kVersion;
+        out["ok"] = false;
+        out["error"] = err;
+        out["update_available"] = out.contains("latest") &&
+            version_code_of(out["latest"]) > version_code_of(kVersion);
+        out["stale"] = out.contains("checked_at");
+        print_json(out);
+        return 1;
+    }
+    got["checked_at"] = now;
+    got["current"] = kVersion;
+    got["ok"] = true;
+    got["update_available"] = version_code_of(got["latest"]) > version_code_of(kVersion);
+    ng::write_file_atomic(cpath, got.dump(2) + "\n", 0644);
+    print_json(got);
+    return 0;
 }
 
 json status_json() {
@@ -730,6 +836,11 @@ int main(int argc, char** argv) {
     }
     std::string cmd = argv[1];
 
+    if (cmd == "--check-update") {
+        bool force = false;
+        for (int i = 2; i < argc; ++i) force = force || std::strcmp(argv[i], "--force") == 0;
+        return check_update(force);
+    }
     if (cmd == "--version" || cmd == "-v") {
         printf("%s\n", kVersion);
         return 0;

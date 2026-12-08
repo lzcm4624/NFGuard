@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.3
+
+- 新增版本自检：`nfguard --check-update` 查询 GitHub 最新 Release 并与本地版本比较，6 小时内复用缓存；GitHub 不可达时退回 jsDelivr 镜像
+- 首页发现新版本时显示提示卡，可一键打开发布页；设置页「关于」显示当前版本并提供「检查更新」
+- `module.prop` 加入 `updateJson`：KernelSU / APatch / Magisk 的模块页会直接提示可更新，并可用管理器内更新
+- 仓库新增 `update.json`（version / versionCode / zipUrl / changelog），每次发版同步更新
+- 版本号 v1.2.3（versionCode 123）
+
 ## v1.2.2
 
 - 引擎退出有据可查：看门狗记录引擎退出信号/退出码，写入 `run/last_exit.json`，首页显示「上次异常退出：SIGKILL（时间）· 运行时长」和可能原因
