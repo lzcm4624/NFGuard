@@ -34,7 +34,7 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.5";
+constexpr const char* kVersion = "1.2.6";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }

@@ -75,7 +75,7 @@ su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 
 ## 安装
 
-1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.5.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
+1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.6.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
 2. 重启手机；
 3. KernelSU / APatch 用户打开模块 WebUI；Magisk 用户可用终端。
 
@@ -252,3 +252,10 @@ su -c 'tail -n 40 /data/adb/nfguard/log/nfguard.log'
 - 模块内含 `cacert.pem`（Mozilla CA bundle）用于规则下载校验证书
 - 规则源内容来自第三方，请自行评估
 - 本项目仅供个人学习与自用
+
+## 作者
+
+- 酷安：[小陆要吃饭ya](https://www.coolapk.com/u/31292621)
+- GitHub：[@lzcm4624](https://github.com/lzcm4624)
+
+WebUI 的「设置 → 作者」和首页底部都可以一键打开作者主页。

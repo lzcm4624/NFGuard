@@ -228,6 +228,14 @@ nav button.active::after{content:"";position:absolute;bottom:4px;left:50%;width:
 html[data-theme=light] nav button.active{color:#1d4ed8;background:linear-gradient(155deg,rgba(37,99,235,.14),rgba(124,58,237,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 5px 14px rgba(37,99,235,.12)}
 .note{font-size:11px;color:var(--muted);line-height:1.65}
 .link{color:var(--accent);cursor:pointer;border-bottom:1px dashed currentColor}
+.author{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;border:1px solid var(--glass-border);background:linear-gradient(135deg,var(--glass-strong),var(--glass));cursor:pointer;transition:transform .15s,border-color .2s}
+.author:active{transform:scale(.985);border-color:var(--accent)}
+.avatar{width:44px;height:44px;flex:none;border-radius:14px;display:grid;place-items:center;font-size:17px;font-weight:800;color:#fff;background:linear-gradient(135deg,var(--accent2),var(--accent));box-shadow:0 6px 14px rgba(0,0,0,.22)}
+.avatar.sm{width:34px;height:34px;border-radius:11px;font-size:14px}
+.author-info{display:flex;flex-direction:column;line-height:1.45;min-width:0}
+.author-info b{font-size:14px;font-weight:700}
+.author-info span{font-size:10.5px;color:var(--muted)}
+.author .go{margin-left:auto;font-size:20px;color:var(--muted);line-height:1}
 .warn{color:var(--warn)}
 .err{color:var(--bad)}
 .good{color:var(--ok)}
@@ -349,6 +357,16 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
       <pre id="homeBlocked">加载中…</pre>
       <div class="row" style="margin-top:9px"><button id="btnHomeBlocked">刷新拦截记录</button></div>
     </div>
+    <div class="card" id="authorTip" role="button" tabindex="0">
+      <div class="row" style="align-items:center;gap:10px">
+        <div class="avatar sm">陆</div>
+        <div style="flex:1">
+          <div style="font-size:12.5px;font-weight:650">小陆要吃饭ya</div>
+          <div class="note">在酷安关注作者 ›</div>
+        </div>
+      </div>
+    </div>
+
   </section>
 
   <!-- 应用 -->
@@ -467,6 +485,19 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
       </div>
       <div class="note" id="updateStatusLine" style="margin-top:6px"></div>
       <div class="note" style="margin-top:6px">数据目录 /data/adb/nfguard · 规则目录 /data/adb/nfguard/rules</div>
+    </div>
+
+    <div class="card">
+      <h2>作者</h2>
+      <div class="author" id="authorCard" role="button" tabindex="0">
+        <div class="avatar">陆</div>
+        <div class="author-info">
+          <b>小陆要吃饭ya</b>
+          <span>酷安主页 · 更新与反馈</span>
+        </div>
+        <span class="go">›</span>
+      </div>
+      <div class="note" style="margin-top:8px">用酷安打开会直接跳到作者主页，有问题也可以在那里留言。</div>
     </div>
   </section>
 </div>
@@ -1165,6 +1196,18 @@ async function loadLog() {
   $("#logBox").textContent = (r.out || "").trim() || "暂无日志";
   $("#logBox").scrollTop = $("#logBox").scrollHeight;
 }
+const AUTHOR_URL = "https://www.coolapk.com/u/31292621";
+async function openAuthor() {
+  try {
+    await exec("am start -a android.intent.action.VIEW -d '" + AUTHOR_URL + "'");
+  } catch (e) {
+    toast("打开失败，链接：" + AUTHOR_URL, 4200);
+  }
+}
+$("#authorCard").onclick = openAuthor;
+$("#authorCard").onkeydown = e => { if (e.key === "Enter" || e.key === " ") openAuthor(); };
+$("#authorTip").onclick = openAuthor;
+
 $("#btnCheckUpdate").onclick = async () => {
   $("#updateStatusLine").textContent = "检查中…";
   try { await checkUpdate(true); } catch (e) { $("#updateStatusLine").textContent = "检查失败：" + e.message; }
