@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <set>
 #include <cstring>
 #include <ctime>
 #include <thread>
@@ -33,7 +34,7 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.4";
+constexpr const char* kVersion = "1.2.5";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -223,6 +224,9 @@ int apps_labels(bool force) {
     std::mutex mu;
     std::atomic<size_t> next{0};
     int labeled = 0;
+    int failed = 0;
+    int aapt_ok = -1;  // -1 未跑，1 至少成功过一次，0 全部失败
+    std::vector<std::string> errors;
     auto worker = [&]() {
         for (;;) {
             size_t i = next.fetch_add(1);
@@ -233,8 +237,16 @@ int apps_labels(bool force) {
                 if (line.rfind("application-label", 0) == 0) take_badging_label(line, zhcn, zh, def);
             }
             std::string label = !zhcn.empty() ? zhcn : (!zh.empty() ? zh : def);
-            if (label.empty() || label == todo[i].first) return;
             std::lock_guard<std::mutex> lock(mu);
+            if (r.code == 0) aapt_ok = 1;
+            else if (aapt_ok < 0) aapt_ok = 0;
+            if (label.empty() || label == todo[i].first) {
+                ++failed;
+                if (errors.size() < 3)
+                    errors.push_back(todo[i].first + " code=" + std::to_string(r.code) +
+                                     (r.err.empty() ? "" : " " + ng::trim(r.err).substr(0, 120)));
+                continue;
+            }
             known[todo[i].first] = label;
             ++labeled;
         }
@@ -246,7 +258,11 @@ int apps_labels(bool force) {
     json out;
     out["ok"] = true;
     out["total"] = static_cast<int>(total);
+    out["candidates"] = static_cast<int>(todo.size());
     out["labeled"] = labeled;
+    out["failed"] = failed;
+    out["aapt_ok"] = aapt_ok;
+    if (!errors.empty()) out["errors"] = errors;
     out["aapt"] = aapt;
     out["labels"] = known;
     ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
@@ -844,11 +860,35 @@ json apps_list(const std::string& scope) {
     } else if (scope == "apps") {
         pkgs = cfg.block_apps;
     } else {
+        // 已经不能用 uid<10000 判断系统应用了：现在大部分预装应用的 uid 也在 10000 以上，
+        // 会整片被算成“第三方”。改用 pm 的 -3（data 分区）和有桌面入口的包。
         std::string err;
-        auto all = ng::list_installed_apps(&err);
-        for (const auto& a : all) {
-            if (scope == "user" && a.system) continue;
-            pkgs.push_back(a.pkg);
+        std::vector<std::string> third = ng::list_third_party_packages(&err);
+        std::vector<std::string> launcher = ng::list_launcher_packages(&err);
+        std::set<std::string> set;
+        if (scope == "user") {
+            set.insert(third.begin(), third.end());
+            if (set.empty()) {
+                for (const auto& a : ng::list_installed_apps(&err))
+                    if (!a.system) set.insert(a.pkg);
+            }
+        } else {
+            set.insert(launcher.begin(), launcher.end());
+            set.insert(third.begin(), third.end());
+            // query-activities 不可用时退化成全量包（overlay 后面会过滤掉），
+            // 否则系统应用会整组消失。
+            if (launcher.empty()) {
+                for (const auto& a : ng::list_installed_apps(&err)) set.insert(a.pkg);
+            }
+            if (set.empty()) {
+                for (const auto& a : ng::list_installed_apps(&err)) set.insert(a.pkg);
+            }
+        }
+        for (const auto& p : set) {
+            // overlay / 资源包不是可点击的应用，混在列表里只会干扰
+            if (p.find(".overlay.") != std::string::npos) continue;
+            if (p.size() > 8 && p.compare(p.size() - 8, 8, ".overlay") == 0) continue;
+            pkgs.push_back(p);
         }
         if (pkgs.empty() && !err.empty()) {
             out["status"] = "failed";

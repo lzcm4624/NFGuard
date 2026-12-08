@@ -88,6 +88,53 @@ std::vector<AppInfo> list_installed_apps(std::string* err) {
     return {};
 }
 
+namespace {
+
+std::vector<std::string> run_package_list(const std::vector<std::string>& argv, std::string* err) {
+    std::vector<std::string> out;
+    ProcResult r = run(argv, "", 30000);
+    for (const auto& line : split_lines(r.out)) {
+        if (line.rfind("package:", 0) != 0) continue;
+        std::string pkg = trim(line.substr(8));
+        if (!pkg.empty()) out.push_back(pkg);
+    }
+    if (out.empty() && err && !r.err.empty()) *err = trim(r.err);
+    return out;
+}
+
+std::string system_tool(const char* name) {
+    std::string p = std::string("/system/bin/") + name;
+    return file_exists(p) ? p : std::string(name);
+}
+
+}  // namespace
+
+std::vector<std::string> list_third_party_packages(std::string* err) {
+    std::vector<std::string> v = run_package_list({system_tool("pm"), "list", "packages", "-3"}, err);
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    return v;
+}
+
+std::vector<std::string> list_launcher_packages(std::string* err) {
+    std::vector<std::string> out;
+    ProcResult r = run({system_tool("cmd"), "package", "query-activities", "--brief",
+                        "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER"},
+                       "", 30000);
+    for (const auto& raw : split_lines(r.out)) {
+        size_t slash = raw.find('/');
+        if (slash == std::string::npos) continue;
+        std::string pkg = trim(raw.substr(0, slash));
+        if (pkg.find('.') == std::string::npos) continue;
+        out.push_back(pkg);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    if (out.empty() && err && !r.err.empty()) *err = trim(r.err);
+    return out;
+}
+
 bool resolve_uids(const std::vector<std::string>& packages, std::vector<int>& uids,
                   std::string* err) {
     std::map<std::string, int> map;

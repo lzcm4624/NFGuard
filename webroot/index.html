@@ -227,6 +227,7 @@ nav button.active .ico{transform:translateY(-1px) scale(1.08)}
 nav button.active::after{content:"";position:absolute;bottom:4px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;opacity:.75}
 html[data-theme=light] nav button.active{color:#1d4ed8;background:linear-gradient(155deg,rgba(37,99,235,.14),rgba(124,58,237,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 5px 14px rgba(37,99,235,.12)}
 .note{font-size:11px;color:var(--muted);line-height:1.65}
+.link{color:var(--accent);cursor:pointer;border-bottom:1px dashed currentColor}
 .warn{color:var(--warn)}
 .err{color:var(--bad)}
 .good{color:var(--ok)}
@@ -365,6 +366,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
         <button class="ghost" id="btnReloadApps">刷新列表</button>
         <button class="ghost" id="btnClearApps">清空</button>
       </div>
+      <div class="note" id="labelsNote" style="margin-top:2px"></div>
       <div class="applist" id="appList"><div class="empty">正在读取应用…</div></div>
       <div class="row" style="margin-top:10px"><button class="primary" id="btnSaveApps">保存名单</button></div>
     </div>
@@ -825,41 +827,105 @@ function writeLabelCache(cache, pkgs) {
 }
 
 // 应用名全量读取：先用手上的缓存立刻渲染，缺的名字分批补。
+// 管理器按包名数组返回名字。一次请求太大会整体失败（里面只要有一个包它不认识就全丢），
+// 所以 30 个一批，整批失败再逐个重试。
+async function fetchLabels(api, cache, list) {
+  const chunk = 30;
+  for (let i = 0; i < list.length; i += chunk) {
+    const slice = list.slice(i, i + chunk);
+    let got = 0;
+    try {
+      const raw = await api(JSON.stringify(slice));
+      const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+      for (const it of (arr || [])) {
+        if (it && it.packageName && it.appLabel && it.appLabel !== it.packageName) {
+          cache[it.packageName] = it.appLabel;
+          got++;
+        }
+      }
+    } catch (e) { got = 0; }
+    if (!got) {
+      for (const p of slice) {
+        try {
+          const raw = await api(JSON.stringify([p]));
+          const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+          for (const it of (arr || [])) {
+            if (it && it.packageName && it.appLabel && it.appLabel !== it.packageName) cache[it.packageName] = it.appLabel;
+          }
+        } catch (e) {}
+      }
+    }
+    S.labels = cache;
+    patchLabels();
+    updateLabelNote();
+    await sleep(0);
+  }
+}
+
+let labelStats = { aapt: "idle", failed: 0 };
 async function loadLabels(pkgs) {
   const cache = readLabelCache();
   S.labels = cache;
   const api = pkgInfoApi();
   let missing = pkgs.filter(p => !cache[p]);
-  if (api && missing.length) {
-    for (let i = 0; i < missing.length; i += 120) {
-      try {
-        const raw = await api(JSON.stringify(missing.slice(i, i + 120)));
-        const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
-        for (const it of (arr || [])) {
-          if (it && it.packageName && it.appLabel && it.appLabel !== it.packageName) {
-            cache[it.packageName] = it.appLabel;
-          }
-        }
-      } catch (e) {}
-      S.labels = cache;
-      patchLabels();
-      await sleep(0);
-    }
-  }
-  // 管理器读不到名字（系统应用最常见，APatch 等环境也可能整个接口都没有）：
-  // 用模块自带的 aapt 直接读每个 APK 里的应用名，结果会落盘缓存。
+  if (api && missing.length) await fetchLabels(api, cache, missing);
+
+  // 管理器读不到名字（系统应用最常见，或者整个接口都没有）：
+  // 用模块自带的 aapt 直接读 APK 清单里的应用名，结果落盘缓存。
   missing = pkgs.filter(p => !cache[p]);
   if (missing.length) {
+    updateLabelNote("正在用 aapt 识别应用名…");
     try {
       const j = lastJson((await exec(BIN + " --apps-labels")).out) || {};
       for (const [k, v] of Object.entries(j.labels || {})) {
         if (v && v !== k) cache[k] = v;
       }
+      labelStats = { aapt: j.aapt_ok === 1 ? "ok" : (j.aapt_ok === 0 ? "fail" : "none"), failed: Number(j.failed || 0), errors: j.errors || [] };
       S.labels = cache;
       patchLabels();
-    } catch (e) {}
+    } catch (e) {
+      labelStats = { aapt: "error", failed: 0, errors: [String(e.message || e)] };
+    }
+  } else {
+    labelStats = { aapt: "skip", failed: 0 };
   }
   writeLabelCache(cache, pkgs);
+  updateLabelNote();
+}
+
+function namedCount() {
+  if (!S.apps) return 0;
+  return S.apps.filter(p => S.labels[p] && S.labels[p] !== p).length;
+}
+
+function updateLabelNote(text) {
+  const el = $("#labelsNote");
+  if (!el) return;
+  if (text) { el.className = "note"; el.textContent = text; return; }
+  const total = (S.apps || []).length;
+  if (!total) { el.textContent = ""; return; }
+  const named = namedCount();
+  if (named >= total) {
+    el.className = "note good";
+    el.textContent = "应用名已全部识别（" + total + " 个）";
+    return;
+  }
+  let extra = "";
+  if (labelStats.aapt === "fail" || labelStats.aapt === "error") extra = " · aapt 读取失败";
+  else if (labelStats.aapt === "ok" && labelStats.failed) extra = " · aapt 仍有 " + labelStats.failed + " 个没读到";
+  el.className = "note warn";
+  el.innerHTML = "应用名：" + named + " / " + total + "，其余显示包名" + extra + ' · <span class="link" id="relabel">重新识别</span>';
+  const rl = $("#relabel");
+  if (rl) rl.onclick = relabel;
+}
+
+async function relabel() {
+  try { localStorage.removeItem(LABEL_CACHE_KEY); } catch (e) {}
+  S.labels = {};
+  renderApps();
+  updateLabelNote("正在识别应用名…");
+  await loadLabels(S.apps);
+  renderApps({ keepScroll: true });
 }
 
 function patchLabels() {
@@ -890,7 +956,7 @@ async function loadApps() {
     S.labels = readLabelCache();
     S.appsLoaded = true;
     renderApps();                                  // 先用缓存/包名渲染，不阻塞
-    loadLabels(S.apps).then(() => renderApps({ keepScroll: true }));  // 名字补全后再排一次序
+    loadLabels(S.apps).then(() => { renderApps({ keepScroll: true }); updateLabelNote(); });  // 名字补全后再排一次序
   });
 }
 
