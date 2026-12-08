@@ -234,18 +234,30 @@ html[data-theme=light] .busy{background:rgba(238,243,251,.50)}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* 悬浮液态玻璃导航 */
-nav{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 24px));display:flex;gap:4px;padding:7px;border-radius:24px;background:linear-gradient(160deg,var(--glass-strong),var(--glass));border:1px solid var(--glass-border);box-shadow:0 20px 50px rgba(0,0,0,.44),inset 0 1.5px 1px -.5px rgba(255,255,255,.5),inset 0 -1.5px 1px -.5px rgba(0,0,0,.28);z-index:20;
-  -webkit-backdrop-filter:blur(18px) saturate(1.65);backdrop-filter:blur(18px) saturate(1.65);
-  -webkit-backdrop-filter:url(#lens) blur(2px) saturate(1.7);backdrop-filter:url(#lens) blur(2px) saturate(1.7);
-  will-change:backdrop-filter;transition:transform .34s cubic-bezier(.34,1.56,.64,1)}
+nav{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 24px));display:flex;gap:4px;padding:7px;border-radius:24px;background:linear-gradient(160deg,var(--glass-strong),var(--glass));border:1px solid var(--glass-border);z-index:20;isolation:isolate;touch-action:none;
+  box-shadow:var(--hyalite-edge,none),0 20px 50px rgba(0,0,0,.44),inset 0 1.5px 1px -.5px rgba(255,255,255,.5),inset 0 -1.5px 1px -.5px rgba(0,0,0,.28);
+  -webkit-backdrop-filter:var(--hyalite,blur(18px) saturate(1.65));backdrop-filter:var(--hyalite,blur(18px) saturate(1.65))}
+
+/* 液态玻璃指示器：长按拖动时跟着手指走 */
+.nav-lens{position:absolute;top:7px;bottom:7px;left:0;width:60px;border-radius:17px;z-index:0;pointer-events:none;
+  background:linear-gradient(155deg,rgba(91,157,255,.42),rgba(167,139,250,.22));
+  box-shadow:inset 0 1.5px 1px -.5px rgba(255,255,255,.55),inset 0 -1.5px 1px -.5px rgba(10,18,34,.18),0 6px 18px rgba(59,130,246,.24);
+  transform:translateX(0);will-change:transform,width;
+  transition:transform .38s cubic-bezier(.34,1.56,.64,1),width .38s cubic-bezier(.34,1.56,.64,1),filter .2s}
+.nav-lens.held{filter:brightness(1.14) saturate(1.1)}
+html[data-theme=light] .nav-lens{background:linear-gradient(155deg,rgba(37,99,235,.22),rgba(124,58,237,.14));box-shadow:inset 0 1.5px 1px -.5px rgba(255,255,255,.9),0 6px 16px rgba(37,99,235,.16)}
+nav.only-tap .nav-lens{transition-duration:.01s}
 html[data-theme=light] nav{box-shadow:0 18px 40px rgba(30,64,175,.18),inset 0 1px 0 rgba(255,255,255,.9)}
 nav button{flex:1;background:transparent;border:0;color:var(--muted);font-size:10.5px;font-weight:650;padding:8px 2px;border-radius:17px;display:flex;flex-direction:column;align-items:center;gap:3px;box-shadow:none;transition:color .2s,background .25s,transform .2s}
 nav button .ico{display:grid;place-items:center;font-size:0;line-height:1;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
 nav button .ico svg{width:21px;height:21px;display:block}
-nav button.active{color:#fff;background:linear-gradient(155deg,rgba(91,157,255,.42),rgba(167,139,250,.20));box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 6px 18px rgba(59,130,246,.20)}
+nav button{position:relative;z-index:1}
+nav button.active{color:#fff;background:transparent;box-shadow:none}
+nav button.near{color:var(--text)}
+nav button.near .ico{transform:translateY(-1px) scale(1.04)}
 nav button.active .ico{transform:translateY(-1px) scale(1.08)}
 nav button.active::after{content:"";position:absolute;bottom:4px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;opacity:.75}
-html[data-theme=light] nav button.active{color:#1d4ed8;background:linear-gradient(155deg,rgba(37,99,235,.14),rgba(124,58,237,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 5px 14px rgba(37,99,235,.12)}
+html[data-theme=light] nav button.active{color:#1d4ed8;background:transparent;box-shadow:none}
 .note{font-size:11px;color:var(--muted);line-height:1.65}
 .link{color:var(--accent);cursor:pointer;border-bottom:1px dashed currentColor}
 .author{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;border:1px solid var(--glass-border);background:linear-gradient(135deg,var(--glass-strong),var(--glass));cursor:pointer;transition:transform .15s,border-color .2s}
@@ -549,6 +561,7 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
   <button data-page="settings"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h7M15 7h5"/><circle cx="13" cy="7" r="2"/><path d="M4 17h5M13 17h7"/><circle cx="11" cy="17" r="2"/></svg></span>设置</button>
 </nav>
 
+<script src="hyalite.js"></script>
 <script>
 const BIN = "/data/adb/modules/nfguard/bin/nfguard";
 const HOME = "/data/adb/nfguard";
@@ -854,10 +867,93 @@ $("#swQuic").onclick = async () => {
 };
 
 /* ---------- 页面切换 ---------- */
+/* ---------- 底部导航：液态玻璃指示器 + 长按滑动 ---------- */
+const navEl = document.querySelector("nav");
+const navLens = document.createElement("div");
+navLens.className = "nav-lens";
+navEl.insertBefore(navLens, navEl.firstChild);
+const navList = () => Array.from(navEl.querySelectorAll("button"));
+let navCur = 0;
+let navScrub = null;
+let navSuppress = 0;
+
+function navRects() { return navList().map(b => b.getBoundingClientRect()); }
+
+function placeLens(idx, animate) {
+  const rects = navRects();
+  if (!rects.length) return;
+  idx = Math.max(0, Math.min(rects.length - 1, idx));
+  const base = navEl.getBoundingClientRect();
+  const r = rects[idx];
+  navLens.style.transition = animate === false ? "none" : "";
+  navLens.style.width = r.width + "px";
+  navLens.style.transform = "translateX(" + (r.left - base.left) + "px)";
+  navCur = idx;
+  if (animate === false) setTimeout(() => { navLens.style.transition = ""; }, 30);
+}
+
+function navBuzz() {
+  try { if (navigator.vibrate) navigator.vibrate(6); } catch (e) {}
+}
+
+navEl.addEventListener("pointerdown", e => {
+  const btn = e.target.closest("button");
+  if (!btn || e.button > 0) return;
+  const list = navList();
+  const idx = list.indexOf(btn);
+  if (idx < 0) return;
+  navScrub = { id: e.pointerId, startX: e.clientX, moved: false, idx, rects: navRects(), base: navEl.getBoundingClientRect() };
+  try { navEl.setPointerCapture(e.pointerId); } catch (err) {}
+  navLens.classList.add("held");
+  placeLens(idx, false);
+});
+
+navEl.addEventListener("pointermove", e => {
+  const st = navScrub;
+  if (!st || e.pointerId !== st.id) return;
+  if (!st.moved && Math.abs(e.clientX - st.startX) > 6) {
+    st.moved = true;
+    navBuzz();
+  }
+  if (!st.moved) return;
+  const w = st.rects[0].width;
+  let x = e.clientX - st.base.left - w / 2;
+  x = Math.max(0, Math.min(st.base.width - w, x));
+  navLens.style.transition = "none";
+  navLens.style.transform = "translateX(" + x + "px)";
+  let best = st.idx;
+  let bestD = Infinity;
+  st.rects.forEach((r, i) => {
+    const d = Math.abs(e.clientX - (r.left + r.width / 2));
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  if (best !== st.idx) {
+    st.idx = best;
+    navBuzz();
+    navList().forEach((b, i) => b.classList.toggle("near", i === best));
+  }
+});
+
+function navEnd(e) {
+  const st = navScrub;
+  if (!st) return;
+  navScrub = null;
+  navLens.classList.remove("held");
+  navList().forEach(b => b.classList.remove("near"));
+  navSuppress = Date.now() + 380;
+  placeLens(st.idx, true);
+  const page = navList()[st.idx].dataset.page;
+  if (page !== S.page || !st.moved) switchPage(page);
+}
+navEl.addEventListener("pointerup", navEnd);
+navEl.addEventListener("pointercancel", navEnd);
+window.addEventListener("resize", () => placeLens(navCur, false));
+
 function switchPage(page) {
   S.page = page;
   $$(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
   $$("nav button").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+  { const i = navList().findIndex(b => b.dataset.page === page); if (i >= 0) placeLens(i, true); }
   if (page === "apps") loadApps();
   if (page === "rules") loadRules();
   if (page === "logs") loadLog();
@@ -865,7 +961,18 @@ function switchPage(page) {
   if (page === "home") { refreshStatus(); loadHomeBlocked(); }
   scrollTo({ top: 0, behavior: "smooth" });
 }
-$$("nav button").forEach(b => b.onclick = () => switchPage(b.dataset.page));
+$$("nav button").forEach(b => b.onclick = () => {
+  if (Date.now() < navSuppress) return;
+  switchPage(b.dataset.page);
+});
+
+// 真折射液态玻璃（hyalite，MIT）：只挂在底部导航上，列表卡片不用，避免拖慢滚动
+try {
+  if (window.Hyalite && Hyalite.supported && Hyalite.supported()) {
+    Hyalite.attach(navEl, { bevel: 18, thickness: 9, blur: 2.2, sat: 1.2, edge: 0.55, shade: 0.34, rim: 1.5, light: -120 });
+  }
+} catch (e) {}
+placeLens(navList().findIndex(b => b.classList.contains("active")), false);
 
 /* ---------- 应用 ---------- */
 const LABEL_CACHE_KEY = "nfguard-labels-v2";

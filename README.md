@@ -75,7 +75,7 @@ su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 
 ## 安装
 
-1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.7.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
+1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.8.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
 2. 重启手机；
 3. KernelSU / APatch 用户打开模块 WebUI；Magisk 用户可用终端。
 
@@ -259,3 +259,7 @@ su -c 'tail -n 40 /data/adb/nfguard/log/nfguard.log'
 - GitHub：[@lzcm4624](https://github.com/lzcm4624)
 
 WebUI 的「设置 → 作者」和首页底部都可以一键打开作者主页。
+
+## 第三方组件
+
+- [hyalite](https://github.com/VII-Cae/hyalite--liquid-glass)（MIT）—— WebUI 底部导航的液态玻璃折射效果，许可文本见 `webroot/hyalite-LICENSE.txt`
