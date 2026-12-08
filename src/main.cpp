@@ -19,18 +19,21 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <cstring>
 #include <ctime>
+#include <thread>
 
 using json = nlohmann::json;
 using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.3";
+constexpr const char* kVersion = "1.2.4";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -138,6 +141,121 @@ json load_state() {
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return json::object();
     return j;
+}
+
+// package:/data/app/xxx/base.apk=com.foo → (com.foo, /data/app/xxx/base.apk)
+std::pair<std::string, std::string> parse_package_line(const std::string& line) {
+    if (line.rfind("package:", 0) != 0) return {};
+    std::string rest = line.substr(8);
+    size_t eq = rest.rfind('=');
+    if (eq == std::string::npos) return {};
+    std::string apk = ng::trim(rest.substr(0, eq));
+    std::string pkg = ng::trim(rest.substr(eq + 1));
+    if (apk.rfind("package:", 0) == 0) apk = apk.substr(8);
+    return {pkg, apk};
+}
+
+std::string exe_dir() {
+    char buf[4096];
+    ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return std::string();
+    std::string p(buf, static_cast<size_t>(n));
+    size_t pos = p.rfind('/');
+    return pos == std::string::npos ? std::string() : p.substr(0, pos);
+}
+
+std::string aapt_path() {
+    if (const char* e = std::getenv("NFGUARD_AAPT")) return e;
+    std::string d = exe_dir();
+    if (!d.empty()) {
+        std::string p = d + "/aapt";
+        if (ng::file_exists(p)) return p;
+    }
+    return "aapt";
+}
+
+// aapt dump badging 的输出里挑中文名，其次英文名。
+void take_badging_label(const std::string& line, std::string& zhcn, std::string& zh, std::string& def) {
+    size_t pos = line.find(":'");
+    if (pos == std::string::npos) return;
+    std::string key = line.substr(0, pos);
+    std::string val = line.substr(pos + 2);
+    if (!val.empty() && val.back() == '\'') val.pop_back();
+    if (val.empty()) return;
+    if (key == "application-label-zh-CN" || key == "application-label-zh-rCN") zhcn = val;
+    else if (key == "application-label-zh" || key == "application-label-zh-rHK" ||
+             key == "application-label-zh-rTW") { if (zh.empty()) zh = val; }
+    else if (key == "application-label") def = val;
+}
+
+// 用 aapt 读每个 APK 的真实应用名：管理器拿不到系统应用名字时兜底。
+int apps_labels(bool force) {
+    const std::string cache_path = ng::path_join(ng::g_home, "cache/labels.json");
+    json cache = json::object();
+    {
+        std::string raw = ng::read_file(cache_path, 1024u * 1024u);
+        if (!raw.empty()) {
+            json j = json::parse(raw, nullptr, false);
+            if (j.is_object()) cache = j;
+        }
+    }
+    json known = cache.contains("labels") && cache["labels"].is_object() ? cache["labels"] : json::object();
+
+    // 包名 -> APK 路径
+    std::string listing;
+    if (const char* e = std::getenv("NFGUARD_PM_LIST")) listing = ng::read_file(e, 8u * 1024u * 1024u);
+    if (listing.empty()) {
+        ng::ProcResult r = ng::run({"/system/bin/sh", "-c", "pm list packages -f"}, "", 30000);
+        listing = r.out;
+    }
+    std::vector<std::pair<std::string, std::string>> todo;
+    size_t total = 0;
+    for (auto& line : ng::split_lines(listing)) {
+        auto parsed = parse_package_line(line);
+        if (parsed.first.empty()) continue;
+        ++total;
+        bool have = !force && known.contains(parsed.first) &&
+                    !known[parsed.first].get<std::string>().empty();
+        if (!have && !parsed.second.empty()) todo.emplace_back(parsed);
+    }
+
+    const std::string aapt = aapt_path();
+    std::mutex mu;
+    std::atomic<size_t> next{0};
+    int labeled = 0;
+    auto worker = [&]() {
+        for (;;) {
+            size_t i = next.fetch_add(1);
+            if (i >= todo.size()) return;
+            ng::ProcResult r = ng::run({aapt, "dump", "badging", todo[i].second}, "", 4000);
+            std::string zhcn, zh, def;
+            for (auto& line : ng::split_lines(r.out)) {
+                if (line.rfind("application-label", 0) == 0) take_badging_label(line, zhcn, zh, def);
+            }
+            std::string label = !zhcn.empty() ? zhcn : (!zh.empty() ? zh : def);
+            if (label.empty() || label == todo[i].first) return;
+            std::lock_guard<std::mutex> lock(mu);
+            known[todo[i].first] = label;
+            ++labeled;
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int i = 0; i < 4; ++i) pool.emplace_back(worker);
+    for (auto& t : pool) t.join();
+
+    json out;
+    out["ok"] = true;
+    out["total"] = static_cast<int>(total);
+    out["labeled"] = labeled;
+    out["aapt"] = aapt;
+    out["labels"] = known;
+    ng::mkdir_p(ng::path_join(ng::g_home, "cache"), 0755);
+    json cached;
+    cached["at"] = static_cast<int64_t>(::time(nullptr));
+    cached["labels"] = known;
+    ng::write_file_atomic(cache_path, cached.dump() + "\n", 0644);
+    print_json(out);
+    return 0;
 }
 
 int version_code_of(const std::string& raw) {
@@ -836,6 +954,11 @@ int main(int argc, char** argv) {
     }
     std::string cmd = argv[1];
 
+    if (cmd == "--apps-labels") {
+        bool force = false;
+        for (int i = 2; i < argc; ++i) force = force || std::strcmp(argv[i], "--force") == 0;
+        return apps_labels(force);
+    }
     if (cmd == "--check-update") {
         bool force = false;
         for (int i = 2; i < argc; ++i) force = force || std::strcmp(argv[i], "--force") == 0;

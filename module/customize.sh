@@ -11,7 +11,7 @@ ui_print "******************************"
 ui_print "        NFGuard 安装"
 ui_print "******************************"
 
-chmod 755 "$MODDIR/bin/nfguard" 2>/dev/null
+chmod 755 "$MODDIR/bin/nfguard" "$MODDIR/bin/aapt" 2>/dev/null
 DATA_DIR="${NFGUARD_HOME:-/data/adb/nfguard}"
 mkdir -p "$DATA_DIR/log"
 if [ -f "$MODDIR/etc/cacert.pem" ]; then

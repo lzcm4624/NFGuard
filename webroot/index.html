@@ -809,12 +809,18 @@ function pkgInfoApi() {
 }
 
 function readLabelCache() {
-  try { const v = JSON.parse(localStorage.getItem(LABEL_CACHE_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+  try {
+    const v = JSON.parse(localStorage.getItem(LABEL_CACHE_KEY) || "{}");
+    if (!v || typeof v !== "object") return {};
+    // 旧版本可能把“包名当名字”缓存下来，这类条目丢弃，下次重新识别。
+    for (const k of Object.keys(v)) if (!v[k] || v[k] === k) delete v[k];
+    return v;
+  } catch (e) { return {}; }
 }
 
-function writeLabelCache(labels, pkgs) {
+function writeLabelCache(cache, pkgs) {
   const keep = {};
-  for (const p of pkgs) if (labels[p]) keep[p] = labels[p];
+  for (const p of pkgs) if (cache[p] && cache[p] !== p) keep[p] = cache[p];
   try { localStorage.setItem(LABEL_CACHE_KEY, JSON.stringify(keep)); } catch (e) {}
 }
 
@@ -823,18 +829,35 @@ async function loadLabels(pkgs) {
   const cache = readLabelCache();
   S.labels = cache;
   const api = pkgInfoApi();
-  if (!api) return;
-  const missing = pkgs.filter(p => !cache[p]);
-  for (let i = 0; i < missing.length; i += 120) {
+  let missing = pkgs.filter(p => !cache[p]);
+  if (api && missing.length) {
+    for (let i = 0; i < missing.length; i += 120) {
+      try {
+        const raw = await api(JSON.stringify(missing.slice(i, i + 120)));
+        const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+        for (const it of (arr || [])) {
+          if (it && it.packageName && it.appLabel && it.appLabel !== it.packageName) {
+            cache[it.packageName] = it.appLabel;
+          }
+        }
+      } catch (e) {}
+      S.labels = cache;
+      patchLabels();
+      await sleep(0);
+    }
+  }
+  // 管理器读不到名字（系统应用最常见，APatch 等环境也可能整个接口都没有）：
+  // 用模块自带的 aapt 直接读每个 APK 里的应用名，结果会落盘缓存。
+  missing = pkgs.filter(p => !cache[p]);
+  if (missing.length) {
     try {
-      const raw = await api(JSON.stringify(missing.slice(i, i + 120)));
-      const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
-      for (const it of (arr || [])) {
-        if (it && it.packageName && it.appLabel) cache[it.packageName] = it.appLabel;
+      const j = lastJson((await exec(BIN + " --apps-labels")).out) || {};
+      for (const [k, v] of Object.entries(j.labels || {})) {
+        if (v && v !== k) cache[k] = v;
       }
+      S.labels = cache;
+      patchLabels();
     } catch (e) {}
-    patchLabels();
-    await sleep(0);
   }
   writeLabelCache(cache, pkgs);
 }

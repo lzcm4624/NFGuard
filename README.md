@@ -22,7 +22,7 @@
 - **IPv6 DNS 拦截**：IPv6 DNS 命中规则同样伪造 NXDOMAIN，优先 freebind，失败回退 raw IPv6
 - **版本自检**：WebUI 首页与「关于」可检查更新；模块内 `updateJson` 让 KernelSU / APatch / Magisk 的模块页直接提示新版本
 - **看门狗**：引擎异常退出后自动重启，指数退避（上限 60 秒）；记录上次退出信号并在首页说明原因；`--stop` 会先停看门狗
-- **按应用分流**：用 NFQUEUE 的 UID 属性识别来源应用，不需要为每个应用写 iptables 规则；应用白名单按「第三方应用 / 系统应用」分组显示，系统组可折叠，应用名全量读取
+- **按应用分流**：用 NFQUEUE 的 UID 属性识别来源应用，不需要为每个应用写 iptables 规则；应用白名单按「第三方应用 / 系统应用」分组显示，系统组可折叠；应用名多级回退（管理器 API → 模块自带 aapt 读 APK），系统应用也能显示中文名
 - **QUIC 阻止**：默认丢弃 UDP 443，让应用回落到 TCP/TLS，从而能被 SNI 规则覆盖
 - **自定义黑 / 白名单**：白名单优先级最高
 - **完整 WebUI**：首页、应用、规则、日志、设置五个页面
@@ -75,7 +75,7 @@ su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 
 ## 安装
 
-1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.3.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
+1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.4.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
 2. 重启手机；
 3. KernelSU / APatch 用户打开模块 WebUI；Magisk 用户可用终端。
 

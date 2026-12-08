@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.4
+
+- 应用名识别重写：管理器 API 读不到名字时（系统应用最常见），改用模块自带的 `bin/aapt` 直接读 APK 清单里的 label，优先中文名；结果缓存到 `cache/labels.json`，之后秒开
+- 修复旧逻辑把「包名当应用名」写进本地缓存，导致之后再也不重新识别的问题
+- 应用页首次加载会在后台补全名字，不阻塞列表
+- 模块包新增 `bin/aapt`（约 2.3 MB），安装时自动赋执行权限
+- 版本号 v1.2.4（versionCode 124）
+
 ## v1.2.3
 
 - 新增版本自检：`nfguard --check-update` 查询 GitHub 最新 Release 并与本地版本比较，6 小时内复用缓存；GitHub 不可达时退回 jsDelivr 镜像
