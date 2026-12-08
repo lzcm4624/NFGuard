@@ -1035,7 +1035,7 @@ $("#btnExportLog").onclick = async () => {
   const name = "nfguard-diag-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14) + ".txt";
   const file = dir + "/" + name;
   const cmd = [
-    "mkdir -p '" + dir + "'",
+    "mkdir -p '" + dir + "';",
     "{ echo '== NFGuard 诊断 =='; echo; echo '-- version --'; " + BIN + " --version 2>&1;",
     "echo; echo '-- status --'; " + BIN + " --status 2>&1;",
     "echo; echo '-- last_exit --'; cat " + HOME + "/run/last_exit.json 2>/dev/null;",
