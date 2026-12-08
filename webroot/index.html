@@ -821,7 +821,7 @@ async function loadApps() {
     S.labels = readLabelCache();
     S.appsLoaded = true;
     renderApps();                                  // 先用缓存/包名渲染，不阻塞
-    loadLabels(S.apps).then(() => renderApps());   // 名字补全后再排一次序
+    loadLabels(S.apps).then(() => renderApps({ keepScroll: true }));  // 名字补全后再排一次序
   });
 }
 
@@ -863,7 +863,9 @@ function appGroupHtml(key, title, items) {
   </div>`;
 }
 
-function renderApps() {
+function renderApps(opts) {
+  // 应用名补全后会再渲染一次，这里保留滚动位置，否则列表会跳回顶部。
+  const keepScroll = opts && opts.keepScroll ? $("#appList").scrollTop : 0;
   S.collapsed = S.collapsed || { user: false, system: true };
   S.limit = S.limit || { user: GROUP_LIMIT, system: GROUP_LIMIT };
   const q = ($("#appSearch").value || "").trim().toLowerCase();
@@ -896,6 +898,7 @@ function renderApps() {
     return;
   }
   $("#appList").innerHTML = html;
+  if (keepScroll) $("#appList").scrollTop = keepScroll;
 }
 
 // 勾选只改动这一行，不整表重绘（原来点一下要重建几百个节点，很卡）。
