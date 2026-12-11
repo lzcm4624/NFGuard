@@ -75,7 +75,7 @@ su -c 'tail -n 80 /data/adb/nfguard/log/update.log'
 
 ## 安装
 
-1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.2.9.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
+1. 从 [Releases](https://github.com/lzcm4624/NFGuard/releases/latest) 下载 `NFGuard-v1.3.0.zip`（或按下方「构建」自行编译），安装到 KernelSU / Magisk / APatch；
 2. 重启手机；
 3. KernelSU / APatch 用户打开模块 WebUI；Magisk 用户可用终端。
 

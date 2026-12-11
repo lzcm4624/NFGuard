@@ -35,7 +35,7 @@ using ng::Config;
 
 namespace {
 
-constexpr const char* kVersion = "1.2.9";
+constexpr const char* kVersion = "1.3.0";
 
 std::string cfg_path() { return ng::path_join(ng::g_home, "config.json"); }
 std::string state_path() { return ng::path_join(ng::g_home, "run/state.json"); }
@@ -200,6 +200,7 @@ struct AppEntry {
     std::string apk;
     bool third = false;
     bool launcher = false;
+    bool in_sys = false;  // 在系统目录里也有一份（被更新过的系统应用就是这样）
 };
 
 struct ScanDirSpec {
@@ -344,6 +345,7 @@ std::vector<AppEntry> scan_apps(bool force) {
                 if (a.pkg != pkg) continue;
                 merged = true;
                 a.third = a.third || apks[i].second;
+                a.in_sys = a.in_sys || !apks[i].second;
                 a.launcher = a.launcher || launcher;
                 if (a.label.empty()) a.label = label;
                 break;
@@ -354,6 +356,7 @@ std::vector<AppEntry> scan_apps(bool force) {
                 a.label = label;
                 a.apk = apks[i].first;
                 a.third = apks[i].second;
+                a.in_sys = !apks[i].second;
                 a.launcher = launcher;
                 apps.push_back(std::move(a));
             }
@@ -363,6 +366,9 @@ std::vector<AppEntry> scan_apps(bool force) {
     int threads = 8;
     for (int i = 0; i < threads; ++i) pool.emplace_back(worker);
     for (auto& t : pool) t.join();
+    // 被系统更新过的预装应用在 /data/app 里也有一份拷贝，不能因此算第三方：
+    // 只要它在系统目录里出现过，就仍然算系统应用。
+    for (auto& a : apps) a.third = !a.in_sys;
     std::sort(apps.begin(), apps.end(), [](const AppEntry& a, const AppEntry& b) { return a.pkg < b.pkg; });
     if (!apps.empty()) write_apps_cache(apps);
     return apps;

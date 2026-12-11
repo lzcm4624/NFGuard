@@ -218,6 +218,8 @@ html[data-theme=light] .appgroup-head{background:linear-gradient(180deg,rgba(248
 .appgroup-head .group-title{font-size:11px;font-weight:700;letter-spacing:.02em;color:var(--text)}
 .appgroup-head .group-count{margin-left:auto;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .empty{text-align:center;color:var(--muted);font-size:12px;padding:24px 10px}
+.blocked-box{max-height:210px;min-height:72px;overflow:auto;white-space:pre;font-size:10.5px;line-height:1.7;background:linear-gradient(180deg,rgba(2,6,14,.9),rgba(4,9,18,.82));border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 2px 8px rgba(0,0,0,.35)}
+html[data-theme=light] .blocked-box{background:linear-gradient(180deg,rgba(9,14,26,.94),rgba(15,23,42,.9));color:#d7e2f2}
 
 /* 日志与终端 */
 pre{background:linear-gradient(180deg,rgba(2,6,14,.86),rgba(4,9,18,.78));color:#d7e2f2;border:1px solid rgba(255,255,255,.10);border-radius:14px;padding:12px;font:11px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
@@ -405,7 +407,11 @@ body.paused *,body.paused *::before,body.paused *::after{animation-play-state:pa
 
     <div class="card">
       <h2>最近拦截</h2>
-      <pre id="homeBlocked">加载中…</pre>
+      <div class="split" style="margin-bottom:6px">
+        <span class="kv" id="homeBlockedCount"></span>
+        <span class="link" id="homeBlockedAll">查看全部记录 ›</span>
+      </div>
+      <pre id="homeBlocked" class="blocked-box">加载中…</pre>
       <div class="row" style="margin-top:9px"><button id="btnHomeBlocked">刷新拦截记录</button></div>
     </div>
     <div class="card" id="authorTip" role="button" tabindex="0">
@@ -1399,9 +1405,19 @@ $("#btnClearLog").onclick = async () => {
 };
 
 async function loadHomeBlocked() {
-  const r = await exec(`tail -n 8 '${HOME}/log/blocked.log' 2>/dev/null`);
-  $("#homeBlocked").textContent = (r.out || "").trim() || "暂无拦截记录";
+  const r = await exec(`tail -n 120 '${HOME}/log/blocked.log' 2>/dev/null`);
+  const text = (r.out || "").trim();
+  const box = $("#homeBlocked");
+  box.textContent = text || "暂无拦截记录";
+  const n = text ? text.split("\n").length : 0;
+  $("#homeBlockedCount").textContent = text ? "最近 " + n + " 条" : "还没有拦截";
+  box.scrollTop = box.scrollHeight;
 }
+$("#homeBlockedAll").onclick = () => {
+  switchPage("logs");
+  const btn = document.querySelector('.tabs button[data-log="blocked"]');
+  if (btn) btn.click();
+};
 $("#btnHomeBlocked").onclick = loadHomeBlocked;
 
 /* ---------- 设置 ---------- */
@@ -1524,9 +1540,13 @@ function escapeAttr(s) { return escapeHtml(s).replace(/`/g, "&#96;"); }
   await refreshStatus();
   loadHomeBlocked();
   checkUpdate(false).catch(() => {});
+  let homeTick = 0;
   setInterval(() => {
     if (S.busy) return;
-    if (S.page === "home") refreshStatus();
+    if (S.page === "home") {
+      refreshStatus();
+      if (++homeTick % 2 === 0) loadHomeBlocked();
+    }
   }, 5000);
 })();
 </script>
